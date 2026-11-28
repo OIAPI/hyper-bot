@@ -96,25 +96,56 @@ final class LogsController extends Base {
         $rootDir = \Utils\MessageLog::dir();
         $dir = $rootDir . '/' . $y . '/' . $m . '/' . $d;
 
+        // 同一天可能有 message / notice / request 多个分类文件，文件名大小写历史上也不统一。
+        //
+        // 这里刻意**不再把整天日志读进内存再排序切片**：
+        // MessageLog 单文件上限 32MB，实测整文件 file() + json_decode 全部行再
+        // array_slice(50) 的峰值约 265MB。面板「消息记录」页轮询一次就把常驻
+        // 进程顶到 swap（swap 只有 1G 的机器直接抖动、CPU 飙高）。
+        // 改为每个文件只保留最近 $limit 条（环形裁剪），内存与文件大小无关。
         $items = [];
-        // 同一天可能有 message / notice / request 多个分类文件，文件名大小写历史上也不统一
+        $total = 0;
+        $kept = [];   // 文件名 => list<array>，各保留最近 $limit 条
         foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $name) {
             if (!preg_match('/\.log$/i', $name)) {
                 continue;
             }
-            foreach (file($dir . '/' . $name, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $kept[$name] = [];
+            $fp = @fopen($dir . '/' . $name, 'rb');
+            if ($fp === false) {
+                continue;
+            }
+            while (($line = fgets($fp)) !== false) {
+                $line = rtrim($line, "\r\n");
+                if ($line === '') {
+                    continue;
+                }
                 $decoded = json_decode($line, true);
-                if (is_array($decoded)) {
-                    $items[] = $decoded;
+                if (!is_array($decoded)) {
+                    continue;
+                }
+                // total 语义与修复前一致：只统计成功解析的记录数
+                $total++;
+                $kept[$name][] = $decoded;
+                // 任何一个文件都可能很长：只留最近 limit 条，多的从队头丢
+                if (count($kept[$name]) > $limit) {
+                    array_shift($kept[$name]);
                 }
             }
+            fclose($fp);
+            foreach ($kept[$name] as $row) {
+                $items[] = $row;
+            }
+            $kept[$name] = [];
         }
+        // 各分类文件混在一起，按时间倒序取前 limit 条
         usort($items, static fn(array $a, array $b): int => strcmp((string)($b['log_time'] ?? ''), (string)($a['log_time'] ?? '')));
+        $items = array_slice($items, 0, $limit);
 
         return $this->ok([
             'date'   => $day,
-            'items'  => array_slice($items, 0, $limit),
-            'total'  => count($items),
+            'items'  => $items,
+            'total'  => $total,
             'dates'  => $available,
             'dir'    => $dir,
             'exists' => is_dir($dir),

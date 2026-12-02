@@ -281,7 +281,7 @@ async fn send_message(
     Ok(value)
 }
 
-async fn run(
+async fn session(
     config: &Value,
     client: &reqwest::Client,
     ws_url: &str,
@@ -339,8 +339,7 @@ async fn run(
     Ok(())
 }
 
-#[tokio::main]
-async fn main() {
+pub async fn run() {
     let config = config();
     let ws_url = setting(&config, "ws_url", "ONEBOT_WS_URL", "ws://127.0.0.1:3001");
     let http_url = setting(&config, "http_url", "ONEBOT_HTTP_URL", "http://127.0.0.1:3000");
@@ -348,7 +347,7 @@ async fn main() {
     let client = reqwest::Client::new();
 
     loop {
-        if let Err(error) = run(&config, &client, &ws_url, &http_url, &token).await {
+        if let Err(error) = session(&config, &client, &ws_url, &http_url, &token).await {
             eprintln!("onebot: {error}");
         }
         tokio::time::sleep(Duration::from_secs(5)).await;

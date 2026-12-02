@@ -29,12 +29,9 @@ struct Registry {
     config_schema: Option<Value>,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let plugin_path = args.next().ok_or("usage: hyper-plugin-worker <plugin.so>")?;
-
+pub fn run_path(plugin_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     unsafe {
-        let library = libloading::Library::new(&plugin_path)?;
+        let library = libloading::Library::new(plugin_path)?;
 
         let abi: libloading::Symbol<extern "C" fn() -> u32> = library.get(b"hyper_plugin_abi")?;
         if abi() != ABI_VERSION {

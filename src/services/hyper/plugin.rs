@@ -31,6 +31,9 @@ pub struct PluginManifest {
     pub auto_start: bool,
     #[serde(default)]
     pub hooks: Vec<String>,
+    /// 内置插件：随主程序发布，不可卸载，只能启用/停用。
+    #[serde(default)]
+    pub builtin: bool,
 }
 
 fn default_true() -> bool {
@@ -66,6 +69,7 @@ pub struct PluginStatus {
     pub pid: Option<u32>,
     pub started_at: Option<u64>,
     pub hooks: Vec<String>,
+    pub builtin: bool,
 }
 
 struct RunningPlugin {
@@ -129,41 +133,55 @@ impl PluginHost {
     /// 已存在的 plugin.toml 不覆盖，避免丢掉用户配置。
     fn ensure_builtin(dir: &Path) {
         let builtins = [
-            ("satori", "Satori Protocol", "satori", "satori-plugin"),
-            ("onebot", "OneBot v11", "onebot", "onebot-plugin"),
-            ("milky", "Milky", "milky", "milky-plugin"),
-            ("qqbot", "QQ 官方机器人", "qqbot", "qqbot-plugin"),
+            ("satori", "Satori Protocol", "satori"),
+            ("onebot", "OneBot v11", "onebot"),
+            ("milky", "Milky", "milky"),
+            ("qqbot", "QQ 官方机器人", "qqbot"),
         ];
 
-        for (id, name, protocol, binary) in builtins {
+        for (id, name, protocol) in builtins {
             let plugin_dir = dir.join(id);
-            let manifest_path = plugin_dir.join("plugin.toml");
-            if manifest_path.exists() {
-                continue;
-            }
-
             if let Err(error) = std::fs::create_dir_all(&plugin_dir) {
                 tracing::warn!(id, error = %error, "create builtin plugin dir failed");
                 continue;
             }
 
+            // 内置插件随主程序编译，entry 只做标记；核心会用
+            // 当前可执行文件的隐藏子命令启动，发布时不需要额外二进制。
+            // 保留用户已经设置的 enabled / auto_start。
+            let (enabled, auto_start) = std::fs::read_to_string(plugin_dir.join("plugin.toml"))
+                .ok()
+                .and_then(|text| toml::from_str::<PluginManifest>(&text).ok())
+                .map(|manifest| (manifest.enabled, manifest.auto_start))
+                .unwrap_or((false, false));
+
             let manifest = format!(
-                "id = {id:?}\nname = {name:?}\nversion = \"0.1.0\"\ndescription = \"builtin {protocol} protocol plugin\"\nkind = \"protocol\"\nprotocol = {protocol:?}\nentry = [\"bash\", \"run.sh\"]\nenabled = false\nauto_start = false\n"
+                "id = {id:?}\nname = {name:?}\nversion = \"0.1.0\"\ndescription = \"builtin {protocol} protocol plugin\"\nkind = \"protocol\"\nprotocol = {protocol:?}\nentry = [\"builtin\", {id:?}]\nenabled = {enabled}\nauto_start = {auto_start}\nbuiltin = true\n"
             );
-            let _ = std::fs::write(&manifest_path, manifest);
+            let _ = std::fs::write(plugin_dir.join("plugin.toml"), manifest);
 
             let help_path = plugin_dir.join("help.txt");
             if !help_path.exists() {
                 let help = match protocol {
                     "satori" => {
-                        "Satori 协议（satori）\n配置 data/plugins/satori/config.json：endpoint/token/platform\n启用：plugin:enable satori"
+                        "Satori 协议（satori）
+配置 data/plugins/satori/config.json：endpoint/token/platform
+启用：plugin:enable satori"
                     }
                     "onebot" => {
-                        "OneBot v11 协议（onebot）\n配置：ws_url（正向 WS）/ http_url（HTTP API）/ token\n启用：plugin:enable onebot"
+                        "OneBot v11 协议（onebot）
+配置：ws_url（正向 WS）/ http_url（HTTP API）/ token
+启用：plugin:enable onebot"
                     }
-                    "milky" => "Milky 协议（milky）\n配置：ws_url / http_url / token\n启用：plugin:enable milky",
+                    "milky" => {
+                        "Milky 协议（milky）
+配置：ws_url / http_url / token
+启用：plugin:enable milky"
+                    }
                     _ => {
-                        "QQ 官方机器人（qqbot）\n配置：app_id / secret / mode(ws|webhook) / webhook_port\n启用：plugin:enable qqbot"
+                        "QQ 官方机器人（qqbot）
+配置：app_id / secret / mode(ws|webhook) / webhook_port
+启用：plugin:enable qqbot"
                     }
                 };
                 let _ = std::fs::write(&help_path, help);
@@ -197,13 +215,34 @@ impl PluginHost {
                     serde_json::to_string_pretty(&defaults).unwrap_or_default(),
                 );
             }
+        }
 
-            let script = format!(
-                "#!/usr/bin/env bash\nset -e\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nBIN=\"$DIR\"\nif [ -n \"$HYPER_BIN_DIR\" ]; then BIN=\"$HYPER_BIN_DIR\"; fi\nexec \"$BIN/{binary}\"\n"
+        // 随发布包附带的内置业务插件（.so 与二进制同目录的 builtin-plugins/）。
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+        let Some(exe_dir) = exe_dir else { return };
+
+        for id in ["hello", "reply", "msg", "bottle", "draw", "fq", "idea", "help"] {
+            let plugin_dir = dir.join(id);
+            if plugin_dir.join("plugin.toml").exists() {
+                continue;
+            }
+
+            let lib = format!("lib{}_plugin.so", id.replace('-', "_"));
+            let source = [exe_dir.join("builtin-plugins").join(&lib), exe_dir.join(&lib)]
+                .into_iter()
+                .find(|path| path.exists());
+            let Some(source) = source else { continue };
+
+            if std::fs::create_dir_all(&plugin_dir).is_err() {
+                continue;
+            }
+            let _ = std::fs::copy(&source, plugin_dir.join(&lib));
+            let manifest = format!(
+                "id = {id:?}\nname = {id:?}\nversion = \"0.1.0\"\nkind = \"extension\"\nentry = [{lib:?}]\nenabled = true\nauto_start = true\nhooks = [\"bot/message\"]\nbuiltin = true\n"
             );
-            let run_path = plugin_dir.join("run.sh");
-            let _ = std::fs::write(&run_path, script);
-            let _ = std::fs::set_permissions(&run_path, std::os::unix::fs::PermissionsExt::from_mode(0o755));
+            let _ = std::fs::write(plugin_dir.join("plugin.toml"), manifest);
         }
     }
 
@@ -341,6 +380,7 @@ impl PluginHost {
                     pid: state.and_then(|state| state.pid),
                     started_at: state.map(|state| state.started_at),
                     hooks: manifest.hooks.clone(),
+                    builtin: manifest.builtin,
                 }
             })
             .collect()
@@ -371,6 +411,19 @@ impl PluginHost {
         if running.contains_key(id) {
             return Ok(());
         }
+
+        let max_plugins = std::env::var("HYPER_MAX_PLUGINS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(32);
+        if running.len() >= max_plugins {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("插件数量达到上限 {max_plugins}（HYPER_MAX_PLUGINS）"),
+            )
+            .into());
+        }
         if manifest.entry.is_empty() {
             return Err(
                 std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("plugin {id} has empty entry")).into(),
@@ -378,12 +431,31 @@ impl PluginHost {
         }
 
         let directory = self.dir.join(id);
+        let current_exe = std::env::current_exe()?;
         let native = manifest.entry.len() == 1 && manifest.entry[0].ends_with(".so");
-        let (program, args) = if native {
-            let worker = std::env::var("HYPER_PLUGIN_WORKER").unwrap_or_else(|_| "hyper-plugin-worker".to_string());
-            (worker, vec![directory.join(&manifest.entry[0]).display().to_string()])
+
+        // 内置插件：用主程序自己的隐藏子命令启动，发布时不需要额外二进制。
+        // 外部 .so 插件：用主程序内置的 worker（__worker <so>）加载。
+        let (program, args) = if manifest.builtin {
+            let subcommand = if manifest.kind == "protocol" {
+                "__protocol"
+            } else {
+                "__builtin"
+            };
+            (current_exe.clone(), vec![subcommand.to_string(), id.to_string()])
+        } else if native {
+            (
+                current_exe.clone(),
+                vec![
+                    "__worker".to_string(),
+                    directory.join(&manifest.entry[0]).display().to_string(),
+                ],
+            )
         } else {
-            (manifest.entry[0].clone(), manifest.entry[1..].to_vec())
+            (
+                std::path::PathBuf::from(manifest.entry[0].clone()),
+                manifest.entry[1..].to_vec(),
+            )
         };
 
         let mut command = Command::new(&program);
@@ -395,6 +467,20 @@ impl PluginHost {
             && let Some(parent) = exe.parent()
         {
             command.env("HYPER_BIN_DIR", parent);
+        }
+
+        #[cfg(unix)]
+        unsafe {
+            // mimalloc 会预留很大的虚拟地址空间，RLIMIT_AS 会误杀进程；
+            // 内存上限由 enforce_memory_limits() 按实际 RSS 监管。
+            command.pre_exec(move || {
+                let core = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                let _ = libc::setrlimit(libc::RLIMIT_CORE, &core);
+                Ok(())
+            });
         }
 
         command
@@ -434,6 +520,11 @@ impl PluginHost {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                if line.len() > 8 * 1024 * 1024 {
+                    log.warn(&plugin_id, "plugin output line too large; dropped").await;
+                    continue;
+                }
+
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
                     continue;
                 };
@@ -585,6 +676,7 @@ impl PluginHost {
             Ok(_) => {}
             Err(_) => {
                 let _ = plugin.child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), plugin.child.wait()).await;
             }
         }
 
@@ -639,8 +731,14 @@ impl PluginHost {
             }
 
             let mut stdin = plugin.stdin.lock().await;
-            if let Err(error) = stdin.write_all(line.as_bytes()).await {
-                tracing::warn!(plugin = %id, error = %error, "plugin event write failed");
+            match tokio::time::timeout(Duration::from_secs(5), stdin.write_all(line.as_bytes())).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(plugin = %id, error = %error, "plugin event write failed");
+                }
+                Err(_) => {
+                    tracing::warn!(plugin = %id, "plugin event write timed out; event dropped");
+                }
             }
         }
     }
@@ -706,6 +804,79 @@ impl PluginHost {
                 )
                 .into())
             }
+        }
+    }
+
+    /// 读取各插件进程的实际 RSS（KB）。
+    pub async fn memory_usage(&self) -> Vec<(String, u32, u64)> {
+        let running = self.running.lock().await;
+        let mut usage = Vec::new();
+
+        for (id, plugin) in running.iter() {
+            let Some(pid) = plugin.pid else {
+                continue;
+            };
+            let rss = std::fs::read_to_string(format!("/proc/{pid}/status"))
+                .ok()
+                .and_then(|status| {
+                    status
+                        .lines()
+                        .find(|line| line.starts_with("VmRSS:"))
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .and_then(|value| value.parse::<u64>().ok())
+                })
+                .unwrap_or(0);
+            usage.push((id.clone(), pid, rss));
+        }
+
+        usage
+    }
+
+    /// 按 RSS 执行内存边界：单插件超限、所有插件合计超限都会停掉最重的插件。
+    pub async fn enforce_memory_limits(&self) {
+        let per_plugin_mb = std::env::var("HYPER_PLUGIN_MEMORY_MB")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value >= 32)
+            .unwrap_or(256);
+        let total_mb = std::env::var("HYPER_PLUGIN_TOTAL_MEMORY_MB")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value >= 64)
+            .unwrap_or(1024);
+
+        let mut usage = self.memory_usage().await;
+        let mut victims = Vec::new();
+
+        for (id, _, rss) in &usage {
+            if *rss > per_plugin_mb * 1024 {
+                victims.push(id.clone());
+            }
+        }
+
+        let total_kb: u64 = usage.iter().map(|(_, _, rss)| rss).sum();
+        if total_kb > total_mb * 1024 {
+            usage.sort_by(|a, b| b.2.cmp(&a.2));
+            let mut remaining = total_kb;
+            for (id, _, rss) in &usage {
+                if remaining <= total_mb * 1024 {
+                    break;
+                }
+                if !victims.contains(id) {
+                    victims.push(id.clone());
+                }
+                remaining = remaining.saturating_sub(*rss);
+            }
+        }
+
+        for id in victims {
+            self.log
+                .warn(
+                    "plugin",
+                    &format!("插件 {id} 超过内存边界，已停止（HYPER_PLUGIN_MEMORY_MB / HYPER_PLUGIN_TOTAL_MEMORY_MB）"),
+                )
+                .await;
+            let _ = self.stop(&id).await;
         }
     }
 

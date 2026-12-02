@@ -1,0 +1,94 @@
+# 资源边界与稳定性
+
+## 单二进制
+
+Satori / OneBot / Milky / QQ 官方机器人以及插件 worker 都已经编译进主程序：
+
+~~~text
+target/release/hyper-bot        # 只需要这一个可执行文件
+~~~
+
+- 协议：主程序用隐藏子命令 hyper-bot __protocol satori|onebot|milky|qqbot 启动；
+- 外部 .so 插件：主程序用 hyper-bot __worker <so> 加载；
+- 发布目录不再有 satori-plugin / onebot-plugin 等独立可执行文件。
+
+## 内置业务插件
+
+reply / msg / bottle / draw / fq / idea / help / hello 仍以 .so 形式存在，原因：
+
+- 它们使用同一套插件 ABI，第三方插件可以复用；
+- .so 在独立 worker 进程里加载，崩溃不会拖垮主程序；
+- 内置插件 builtin=true：不能卸载，只能启用/停用。
+
+发布包把 .so 放在可执行文件旁边的 builtin-plugins/，首次启动自动安装到 data/plugins/。
+release 实测：hello/help 约 325 KB，带 HTTP 的插件约 1.5 MB，8 个内置插件合计约 9.4 MB。
+
+## 其他外置插件方式
+
+1. .so 原生插件：最快，需要 Rust ABI；
+2. 子进程 JSON-RPC 插件（entry = ["bash","run.sh"]）：任何语言都能写，热重载只重启进程；
+3. 未来可加 WASM 插件：沙箱更好，但会带来运行时体积。
+
+热重载方式：停掉该插件 worker，再启动新 worker；主程序不重启。
+
+## 内存边界
+
+每个插件是独立进程，空闲 RSS 约 9-10 MB（实测 hello 插件），主程序约 40 MB。
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| HYPER_MAX_PLUGINS | 32 | 同时运行插件数量上限 |
+| HYPER_PLUGIN_MEMORY_MB | 256 | 单插件 RSS 上限，超限停止 |
+| HYPER_PLUGIN_TOTAL_MEMORY_MB | 1024 | 所有插件 RSS 合计上限 |
+
+主程序每 30 秒读取 /proc/<pid>/status 的 VmRSS：
+
+- 单插件超限：停掉该插件；
+- 合计超限：按 RSS 从大到小停插件，直到低于上限。
+
+注意：监控的是实际 RSS，不是虚拟地址空间（mimalloc 会预留很大的虚拟空间）。
+
+实测：
+
+- 10 个 hello 插件 + OneBot 协议：合计约 152 MB，60 秒无增长；
+- 把合计上限设为 64 MB 后，自动停掉 4 个插件，剩余插件合计 57 MB。
+
+## 日志与磁盘
+
+日志默认按大小轮转：
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| HYPER_LOG_MAX_BYTES | 10 MB | 单个文件上限 |
+| HYPER_LOG_MAX_FILES | 5 | 保留文件数 |
+
+最坏占用：10 MB × (5 + 1) = 60 MB 左右；单条消息超过 16 KB 会截断。
+
+实测：把上限设为 64 KB / 3 个文件，灌 5000 条事件后：
+
+~~~text
+hyper.jsonl    49 KB
+hyper.jsonl.1  64 KB
+hyper.jsonl.2  64 KB
+hyper.jsonl.3  64 KB
+合计约 241 KB，不再增长
+~~~
+
+插件自己的 data/ 目录由插件负责；内置插件只存小 JSON。
+
+## 已做的测试
+
+| 场景 | 结果 |
+|---|---|
+| 5000 条事件洪泛 | 正常处理，日志按上限轮转 |
+| 10 插件 + 协议 | 152 MB，60 秒无增长 |
+| 64 MB 总内存上限 | 自动停 4 个，剩余 57 MB |
+| 内置插件卸载 | 拒绝，只能停用 |
+| .so 热重载 | 只重启 worker |
+| CI | Rust/Frontend/Release 全部通过 |
+
+## 仍有风险
+
+- 长时间（数天）运行的内存泄漏没有做 72 小时浸泡测试；
+- 外部插件自己的 data/ 和 SQLite 不受日志轮转约束；
+- 插件进程崩溃不会影响主程序，但会丢失该插件当前状态。

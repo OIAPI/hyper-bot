@@ -32,6 +32,26 @@ impl BotRuntime {
         self.log.info("runtime", "bot runtime starting").await;
         self.plugins.start_all().await?;
 
+        // 每 30 秒按实际 RSS 检查一次插件内存边界。
+        let monitor_plugins = self.plugins.clone();
+        let monitor_log = self.log.clone();
+        let _ = laravel::task::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                monitor_plugins.enforce_memory_limits().await;
+                let usage = monitor_plugins.memory_usage().await;
+                let total: u64 = usage.iter().map(|(_, _, rss)| rss).sum();
+                if total > 0 {
+                    monitor_log
+                        .debug(
+                            "plugin",
+                            &format!("plugin rss: {} 个进程，合计 {} MB", usage.len(), total / 1024),
+                        )
+                        .await;
+                }
+            }
+        });
+
         if let Some(mut actions) = self.plugins.take_actions().await {
             let plugins = self.plugins.clone();
             let log = self.log.clone();

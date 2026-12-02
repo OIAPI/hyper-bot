@@ -96,7 +96,16 @@ cargo run -- bot:run                # 前台运行机器人
 - [写自己的插件](docs/PLUGINS.md)
 - [协议配置（Satori/OneBot/Milky/QQ）](docs/PROTOCOLS.md)
 - [QQ 官方机器人配置](docs/QQ-BOT.md)
+- [资源边界与稳定性](docs/RESOURCES.md)
 - [架构说明](docs/ARCHITECTURE-V4.md)
+
+## 单二进制与资源边界
+
+- 协议和插件 worker 都编译进主程序，发布目录只有 hyper-bot；
+- 内置插件不能卸载，只能启用/停用；
+- 默认 32 个插件、单插件 256 MB、合计 1024 MB、日志 10 MB x 5 轮转。
+
+详见 [docs/RESOURCES.md](docs/RESOURCES.md)。
 
 ## 特性
 

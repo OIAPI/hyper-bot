@@ -4,10 +4,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const DEFAULT_MAX_FILES: usize = 5;
+const MAX_MESSAGE_CHARS: usize = 16 * 1024;
+
 #[derive(Clone)]
 pub struct HyperLog {
     path: PathBuf,
     file: Arc<Mutex<Option<File>>>,
+    state: Arc<Mutex<LogState>>,
+}
+
+#[derive(Default)]
+struct LogState {
+    current_size: u64,
+    max_bytes: u64,
+    max_files: usize,
 }
 
 impl HyperLog {
@@ -18,9 +30,26 @@ impl HyperLog {
             std::fs::create_dir_all(parent)?;
         }
 
+        let current_size = std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
+        let max_bytes = std::env::var("HYPER_LOG_MAX_BYTES")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value >= 64 * 1024)
+            .unwrap_or(DEFAULT_MAX_BYTES);
+        let max_files = std::env::var("HYPER_LOG_MAX_FILES")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value >= 1)
+            .unwrap_or(DEFAULT_MAX_FILES);
+
         Ok(Self {
             path,
             file: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(LogState {
+                current_size,
+                max_bytes,
+                max_files,
+            })),
         })
     }
 
@@ -33,6 +62,10 @@ impl HyperLog {
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis())
             .unwrap_or(0);
+
+        let message: String = message.chars().take(MAX_MESSAGE_CHARS).collect();
+        let channel: String = channel.chars().take(128).collect();
+
         let record = serde_json::json!({
             "ts": now,
             "level": level,
@@ -43,6 +76,9 @@ impl HyperLog {
         let line = format!("{record}\n");
 
         let Ok(mut guard) = self.file.lock() else {
+            return;
+        };
+        let Ok(mut state) = self.state.lock() else {
             return;
         };
 
@@ -56,11 +92,28 @@ impl HyperLog {
             }
         }
 
+        if state.current_size + line.len() as u64 >= state.max_bytes {
+            *guard = None;
+            rotate(&self.path, state.max_files);
+            state.current_size = 0;
+
+            match OpenOptions::new().create(true).append(true).open(&self.path) {
+                Ok(file) => *guard = Some(file),
+                Err(error) => {
+                    tracing::warn!(error = %error, path = %self.path.display(), "hyper log reopen failed");
+                    return;
+                }
+            }
+        }
+
         if let Some(file) = guard.as_mut()
             && let Err(error) = file.write_all(line.as_bytes())
         {
             tracing::warn!(error = %error, "hyper log write failed");
+            return;
         }
+
+        state.current_size += line.len() as u64;
     }
 
     pub async fn debug(&self, channel: &str, message: &str) {
@@ -78,4 +131,17 @@ impl HyperLog {
     pub async fn error(&self, channel: &str, message: &str) {
         self.write("error", channel, message, serde_json::json!({})).await;
     }
+}
+
+fn rotate(path: &Path, max_files: usize) {
+    let oldest = PathBuf::from(format!("{}.{max_files}", path.display()));
+    let _ = std::fs::remove_file(oldest);
+
+    for index in (1..max_files).rev() {
+        let from = PathBuf::from(format!("{}.{index}", path.display()));
+        let to = PathBuf::from(format!("{}.{}", path.display(), index + 1));
+        let _ = std::fs::rename(from, to);
+    }
+
+    let _ = std::fs::rename(path, PathBuf::from(format!("{}.1", path.display())));
 }

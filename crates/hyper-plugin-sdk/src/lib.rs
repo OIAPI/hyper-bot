@@ -272,6 +272,7 @@ impl Hyper {
 
     // ---------------- HTTP（同步） ----------------
 
+    #[cfg(feature = "http")]
     pub fn http_get(&self, url: &str) -> Result<String, String> {
         let response = ureq::get(url)
             .timeout(std::time::Duration::from_secs(10))
@@ -280,6 +281,7 @@ impl Hyper {
         response.into_string().map_err(|error| error.to_string())
     }
 
+    #[cfg(feature = "http")]
     pub fn http_get_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
         let mut request = ureq::get(url).timeout(std::time::Duration::from_secs(10));
         for (name, value) in headers {
@@ -289,6 +291,7 @@ impl Hyper {
         response.into_string().map_err(|error| error.to_string())
     }
 
+    #[cfg(feature = "http")]
     pub fn http_post_json(&self, url: &str, body: serde_json::Value) -> Result<String, String> {
         let response = ureq::post(url)
             .timeout(std::time::Duration::from_secs(10))
@@ -297,6 +300,7 @@ impl Hyper {
         response.into_string().map_err(|error| error.to_string())
     }
 
+    #[cfg(feature = "http")]
     pub fn http_post_json_bytes(&self, url: &str, body: serde_json::Value) -> Result<Vec<u8>, String> {
         let response = ureq::post(url)
             .timeout(std::time::Duration::from_secs(10))

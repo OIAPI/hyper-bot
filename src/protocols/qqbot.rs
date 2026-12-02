@@ -618,8 +618,7 @@ mod tests {
     }
 }
 
-#[tokio::main]
-async fn main() {
+pub async fn run() {
     let config = load_config();
     if config.app_id.is_empty() || config.secret.is_empty() {
         eprintln!("qqbot: app_id/secret 未配置，插件等待配置");

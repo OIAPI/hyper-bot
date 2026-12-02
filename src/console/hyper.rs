@@ -254,6 +254,16 @@ pub async fn plugin_stop(id: String, plugins: Inject<PluginHost>, console: &mut 
 /// Remove an installed plugin from disk.
 #[command("plugin:remove")]
 pub async fn plugin_remove(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
+    let manifest_path = plugins.dir().join(&id).join("plugin.toml");
+    if let Some(manifest) = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|text| toml::from_str::<crate::services::hyper::plugin::PluginManifest>(&text).ok())
+        && manifest.builtin
+    {
+        console.error(format!("插件 {id} 是内置插件，只能停用，不能卸载"));
+        return Ok(());
+    }
+
     let _ = plugins.stop(&id).await;
     let directory = plugins.dir().join(&id);
 

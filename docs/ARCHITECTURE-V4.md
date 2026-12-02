@@ -129,13 +129,14 @@ export_plugin!(apply);
 
 ### 3.5 内置协议插件（默认关闭）
 
-Satori、OneBot v11、Milky 都以协议插件形式内置：
+Satori、OneBot v11、Milky、QQ 官方机器人编译进主程序，用隐藏子命令 __protocol 启动；发布时不需要额外可执行文件：
 
 | 插件 | protocol | 默认 | 配置 |
 |---|---|---|---|
 | satori | satori | 关闭 | endpoint / token / platform |
 | onebot | onebot | 关闭 | ws_url / http_url / token |
 | milky | milky | 关闭 | ws_url / http_url / token |
+| qqbot | qqbot | 关闭 | app_id / secret / mode / webhook_port |
 | qqbot | qqbot | 关闭 | app_id / secret / mode / webhook_port |
 
 - 首次启动会把 manifest/run.sh/config.json 写入 data/plugins/<id>/，已存在则不覆盖；

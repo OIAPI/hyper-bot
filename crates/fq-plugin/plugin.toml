@@ -1,0 +1,9 @@
+id = "fq"
+name = "番茄小说"
+version = "0.1.0"
+description = "番茄小说搜索、详情、章节阅读"
+kind = "extension"
+entry = ["libfq_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

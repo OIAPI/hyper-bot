@@ -302,6 +302,25 @@ pub async fn doctor(console: &mut Console) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Emit a synthetic message event to every extension plugin.
+#[command("event:emit")]
+pub async fn event_emit(
+    content: String,
+    #[arg(long, default_value = "debug:c1")] channel: String,
+    #[arg(long, default_value = "debug:u1")] user: String,
+    runtime: Inject<BotRuntime>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    runtime.start().await?;
+    runtime
+        .emit_synthetic_message(&channel, &user, &content)
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    console.success(format!("已发送事件：{content}"));
+
+    Ok(())
+}
+
 /// Send a message through the running protocol plugin.
 #[command("message:send")]
 pub async fn message_send(

@@ -1,0 +1,10 @@
+id = "hello"
+name = "Hello Native"
+version = "0.1.0"
+description = "原生 .so 插件示例：消息钩子 + 命令"
+kind = "extension"
+entry = ["libhello_plugin.so"]
+abi = 1
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

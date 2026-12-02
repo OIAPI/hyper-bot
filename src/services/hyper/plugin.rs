@@ -47,6 +47,13 @@ pub struct PluginEvent {
     pub event: serde_json::Value,
 }
 
+#[derive(Clone, Debug)]
+pub struct PluginAction {
+    pub plugin_id: String,
+    pub action: serde_json::Value,
+    pub event: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct PluginStatus {
     pub id: String,
@@ -75,8 +82,12 @@ pub struct PluginHost {
     running: Arc<Mutex<HashMap<String, RunningPlugin>>>,
     events_tx: mpsc::Sender<PluginEvent>,
     events_rx: Arc<Mutex<Option<mpsc::Receiver<PluginEvent>>>>,
+    actions_tx: mpsc::Sender<PluginAction>,
+    actions_rx: Arc<Mutex<Option<mpsc::Receiver<PluginAction>>>>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<serde_json::Value>>>>,
+    event_cache: Arc<Mutex<HashMap<u64, serde_json::Value>>>,
     next_id: Arc<AtomicU64>,
+    next_event_id: Arc<AtomicU64>,
 }
 
 impl PluginHost {
@@ -84,6 +95,7 @@ impl PluginHost {
         let dir = dir.as_ref().to_path_buf();
         tokio::fs::create_dir_all(&dir).await?;
         let (events_tx, events_rx) = mpsc::channel(1024);
+        let (actions_tx, actions_rx) = mpsc::channel(1024);
 
         Ok(Self {
             dir,
@@ -91,8 +103,12 @@ impl PluginHost {
             running: Arc::new(Mutex::new(HashMap::new())),
             events_tx,
             events_rx: Arc::new(Mutex::new(Some(events_rx))),
+            actions_tx,
+            actions_rx: Arc::new(Mutex::new(Some(actions_rx))),
             pending: Arc::new(Mutex::new(HashMap::new())),
+            event_cache: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
+            next_event_id: Arc::new(AtomicU64::new(1)),
         })
     }
 
@@ -102,6 +118,10 @@ impl PluginHost {
 
     pub async fn take_events(&self) -> Option<mpsc::Receiver<PluginEvent>> {
         self.events_rx.lock().await.take()
+    }
+
+    pub async fn take_actions(&self) -> Option<mpsc::Receiver<PluginAction>> {
+        self.actions_rx.lock().await.take()
     }
 
     pub fn load_manifests(&self) -> Vec<PluginManifest> {
@@ -199,9 +219,21 @@ impl PluginHost {
         }
 
         let directory = self.dir.join(id);
-        let mut command = Command::new(&manifest.entry[0]);
+        let native = manifest.entry.len() == 1 && manifest.entry[0].ends_with(".so");
+        let (program, args) = if native {
+            let worker = std::env::var("HYPER_PLUGIN_WORKER")
+                .unwrap_or_else(|_| "hyper-plugin-worker".to_string());
+            (
+                worker,
+                vec![directory.join(&manifest.entry[0]).display().to_string()],
+            )
+        } else {
+            (manifest.entry[0].clone(), manifest.entry[1..].to_vec())
+        };
+
+        let mut command = Command::new(&program);
         command
-            .args(&manifest.entry[1..])
+            .args(&args)
             .current_dir(&directory)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -221,13 +253,31 @@ impl PluginHost {
         let log = self.log.clone();
         let plugin_id = id.to_string();
         let events_tx = self.events_tx.clone();
+        let actions_tx = self.actions_tx.clone();
         let pending = self.pending.clone();
+        let event_cache = self.event_cache.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
                     continue;
                 };
+
+                if let Some(action) = value.get("action").cloned() {
+                    let event_id = value.get("event_id").and_then(|id| id.as_u64());
+                    let event = match event_id {
+                        Some(event_id) => event_cache.lock().await.get(&event_id).cloned(),
+                        None => None,
+                    };
+                    let _ = actions_tx
+                        .send(PluginAction {
+                            plugin_id: plugin_id.clone(),
+                            action,
+                            event,
+                        })
+                        .await;
+                    continue;
+                }
 
                 if let Some(response_id) = value.get("id").and_then(|id| id.as_u64())
                     && let Some(payload) = value.get("result").cloned().or_else(|| value.get("error").cloned())
@@ -294,6 +344,7 @@ impl PluginHost {
             "params": {
                 "id": id,
                 "kind": manifest.kind,
+                "native": native,
                 "core": format!("hyper-bot/{}", env!("CARGO_PKG_VERSION")),
                 "protocol": "satori",
             }
@@ -362,10 +413,24 @@ impl PluginHost {
 
     /// 把协议插件上报的事件转发给所有非协议插件。
     pub async fn broadcast_event(&self, origin: &str, event: serde_json::Value) {
+        let event_id = self.next_event_id.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut cache = self.event_cache.lock().await;
+            cache.insert(event_id, event.clone());
+            if cache.len() > 512
+                && let Some(oldest) = cache.keys().min().copied()
+            {
+                cache.remove(&oldest);
+            }
+        }
+
         let payload = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "event",
-            "params": event,
+            "params": {
+                "event_id": event_id,
+                "session": event,
+            },
         });
         let line = format!("{payload}\n");
 

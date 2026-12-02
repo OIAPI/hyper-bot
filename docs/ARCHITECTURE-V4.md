@@ -35,6 +35,10 @@ hyper-bot/
 │   │   └── runtime.rs           # 事件分发到所有插件
 │   └── bin/
 │       └── satori-plugin.rs     # Satori 协议插件（子进程）
+├── crates/
+│   ├── hyper-plugin-sdk/        # 原生插件 SDK（Context/Session/钩子宏）
+│   ├── hyper-plugin-worker/     # 插件 worker：加载 .so、执行钩子
+│   └── hello-plugin/            # 原生插件示例（cdylib）
 │   ├── http/                    # WebUI/API 处理器
 │   └── routes/                  # web / api / channels
 ├── database/migrations/         # hyper_kv / hyper_zset / hyper_logs / hyper_plugins
@@ -86,7 +90,34 @@ hooks = ["message", "notice"]   # 主程序分发的钩子
 
 （`message.send` / `storage.*` 在 Phase 2 接到主程序能力层。）
 
-### 3.4 热重载 / 软重启
+### 3.4 原生插件（.so + 插件 worker）
+
+业务插件优先用 Rust 原生 ABI，写法与 LuckyLilliaBot 的 `apply(ctx)` 类似：
+
+```rust
+use hyper_plugin_sdk::{Context, export_plugin};
+
+fn apply(ctx: &mut Context) {
+    ctx.on_message(|session| {
+        if session.stripped_content() == "ping" {
+            Some(r#"{"type":"reply","content":"pong"}"#.to_string())
+        } else {
+            None
+        }
+    });
+}
+
+export_plugin!(apply);
+```
+
+- 编译为 `cdylib`（`libhello_plugin.so`），清单 `entry = ["libhello_plugin.so"]`；
+- 主程序不直接 dlopen：由 `hyper-plugin-worker` 独立进程加载 `.so`、注册钩子、执行回调；
+- 主程序只与 worker 通信；**重载插件 = 重启该 worker 进程**，主程序不重启；
+- ABI 版本由 `hyper_plugin_abi()` 校验；目前只接受同版本 Rust SDK；
+- 回调通过宿主提供的缓冲区返回 JSON（避免跨分配器释放）；
+- 动作类型：`{"type":"reply","content":"..."}` / `{"type":"send","channel_id":"...","content":"..."}`，主程序补全会话并交给协议插件发送。
+
+### 3.5 热重载 / 软重启
 
 - `plugin:reload <id>`：停止该插件进程 → 重新拉起（主程序不动）；
 - `plugin:reload`：全部插件重载；

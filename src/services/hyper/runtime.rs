@@ -28,6 +28,78 @@ impl BotRuntime {
         self.log.info("runtime", "bot runtime starting").await;
         self.plugins.start_all().await?;
 
+        if let Some(mut actions) = self.plugins.take_actions().await {
+            let plugins = self.plugins.clone();
+            let log = self.log.clone();
+            let _ = laravel::task::spawn(async move {
+                while let Some(action) = actions.recv().await {
+                    let kind = action
+                        .action
+                        .get("type")
+                        .and_then(|kind| kind.as_str())
+                        .unwrap_or("unknown");
+                    log.info(
+                        "plugin",
+                        &format!("action from {}: {kind}", action.plugin_id),
+                    )
+                    .await;
+
+                    if kind != "reply" && kind != "send" {
+                        continue;
+                    }
+
+                    let content = action
+                        .action
+                        .get("content")
+                        .and_then(|content| content.as_str())
+                        .unwrap_or("");
+                    let channel = action
+                        .action
+                        .get("channel_id")
+                        .and_then(|channel| channel.as_str())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            action.event.as_ref().and_then(|event| {
+                                event
+                                    .get("channel_id")
+                                    .or_else(|| event.get("channel"))
+                                    .and_then(|channel| {
+                                        channel
+                                            .as_str()
+                                            .or_else(|| channel.get("id").and_then(|id| id.as_str()))
+                                    })
+                                    .map(str::to_string)
+                            })
+                        })
+                        .unwrap_or_default();
+
+                    let channel = channel.as_str();
+
+                    if content.is_empty() || channel.is_empty() {
+                        log.warn("plugin", "action missing content or channel_id")
+                            .await;
+                        continue;
+                    }
+
+                    match plugins
+                        .send_to_protocol(
+                            "send",
+                            serde_json::json!({
+                                "channel_id": channel,
+                                "content": format!("<message>{content}</message>"),
+                            }),
+                        )
+                        .await
+                    {
+                        Ok(_) => log.info("plugin", "reply sent via protocol plugin").await,
+                        Err(error) => {
+                            log.warn("plugin", &format!("send failed: {error}")).await;
+                        }
+                    }
+                }
+            });
+        }
+
         if let Some(mut events) = self.plugins.take_events().await {
             let plugins = self.plugins.clone();
             let log = self.log.clone();
@@ -48,6 +120,22 @@ impl BotRuntime {
         self.log.info("runtime", "bot runtime started").await;
 
         Ok(())
+    }
+
+    pub async fn emit_synthetic_message(&self, channel_id: &str, user_id: &str, content: &str) {
+        self.plugins
+            .broadcast_event(
+                "debug",
+                serde_json::json!({
+                    "platform": "debug",
+                    "self_id": "0",
+                    "channel_id": channel_id,
+                    "user_id": user_id,
+                    "content": content,
+                    "is_direct": true,
+                }),
+            )
+            .await;
     }
 
     pub async fn send_message(

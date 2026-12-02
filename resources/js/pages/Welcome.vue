@@ -16,6 +16,7 @@ defineProps<{
         <nav class="flex flex-wrap gap-3">
             <a class="rounded-lg bg-zinc-900 px-4 py-2 text-sm text-white" href="/plugins">插件</a>
             <a class="rounded-lg border border-zinc-300 px-4 py-2 text-sm text-zinc-800" href="/logs">日志</a>
+            <a class="rounded-lg border border-zinc-300 px-4 py-2 text-sm text-zinc-800" href="/settings">设置</a>
         </nav>
 
         <p class="text-xs text-zinc-400">Laravel Rust {{ laravelVersion }}</p>

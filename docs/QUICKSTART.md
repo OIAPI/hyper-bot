@@ -84,6 +84,17 @@ cargo run -- plugin:enable satori
 3. 检查协议插件配置的地址、token；
 4. 检查协议端（NapCat/Milky/Satori）是否在线并登录。
 
+## 给 WebUI 加密码
+
+在 .env 里填：
+
+~~~bash
+HYPER_ADMIN_USER=admin
+HYPER_ADMIN_PASSWORD=换成你的密码
+~~~
+
+重启后打开网页会弹出登录框；也可以只填 HYPER_ADMIN_TOKEN，用 Bearer Token 访问 API。留空则不校验，适合只在本机自用。
+
 ## 备份与升级
 
 - 所有数据在 data/，备份这一个目录即可；

@@ -10,7 +10,7 @@ use super::plugin::PluginHost;
 pub struct BotRuntime {
     pub log: HyperLog,
     pub plugins: Arc<PluginHost>,
-    owners: Vec<String>,
+    owners: Arc<std::sync::RwLock<Vec<String>>>,
     started: Arc<AtomicBool>,
 }
 
@@ -19,7 +19,7 @@ impl BotRuntime {
         Self {
             log,
             plugins,
-            owners,
+            owners: Arc::new(std::sync::RwLock::new(owners)),
             started: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -113,6 +113,7 @@ impl BotRuntime {
                         .unwrap_or("unknown");
                     log.debug("runtime", &format!("event from {}: {kind}", event.plugin_id))
                         .await;
+                    let owners = owners.read().map(|owners| owners.clone()).unwrap_or_default();
                     let session = Self::satori_session(&event.event, &owners);
                     plugins.broadcast_event(&event.plugin_id, session).await;
                 }
@@ -210,6 +211,12 @@ impl BotRuntime {
                 .and_then(|kind| kind.as_str())
                 .unwrap_or(""),
         })
+    }
+
+    pub fn set_owners(&self, owners: Vec<String>) {
+        if let Ok(mut current) = self.owners.write() {
+            *current = owners;
+        }
     }
 
     pub async fn emit_synthetic_message(&self, channel_id: &str, user_id: &str, content: &str) {

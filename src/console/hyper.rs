@@ -1,0 +1,365 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use laravel::console::{Console, command};
+use laravel::container::Inject;
+use laravel::http::client;
+use laravel::process;
+
+use crate::config::hyper::Hyper;
+use crate::services::hyper::log::HyperLog;
+use crate::services::hyper::plugin::PluginHost;
+use crate::services::hyper::runtime::BotRuntime;
+
+/// List installed plugins and their runtime state.
+#[command("plugin:list")]
+pub async fn plugin_list(
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let statuses = plugins.statuses().await;
+
+    if statuses.is_empty() {
+        console.info(format!(
+            "没有已安装插件（目录：{}）",
+            plugins.dir().display()
+        ));
+        return Ok(());
+    }
+
+    console.line(format!(
+        "{:<24} {:<10} {:<8} {:<8} {:<8} {}",
+        "ID", "VERSION", "ENABLED", "RUNNING", "PID", "NAME"
+    ));
+
+    for status in statuses {
+        console.line(format!(
+            "{:<24} {:<10} {:<8} {:<8} {:<8} {}",
+            status.id,
+            if status.version.is_empty() { "-" } else { &status.version },
+            status.enabled,
+            status.running,
+            status
+                .pid
+                .map(|pid| pid.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            status.name
+        ));
+    }
+
+    Ok(())
+}
+
+/// Install a plugin from a git URL, a local directory, or a zip archive.
+#[command("plugin:install")]
+pub async fn plugin_install(
+    source: String,
+    #[arg(long)] id: Option<String>,
+    #[arg(long)] no_start: bool,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let plugin_id = id.unwrap_or_else(|| derive_id(&source));
+    let target = plugins.dir().join(&plugin_id);
+
+    if target.exists() {
+        console.error(format!("目标目录已存在：{}", target.display()));
+        return Ok(());
+    }
+
+    console.info(format!("安装插件 {plugin_id} <- {source}"));
+
+    if source.starts_with("http://")
+        || source.starts_with("https://")
+        || source.starts_with("git@")
+        || source.ends_with(".git")
+    {
+        let target_text = target.display().to_string();
+        process::run([
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            source.as_str(),
+            target_text.as_str(),
+        ])
+        .await?
+        .ensure_successful()?;
+    } else if Path::new(&source).is_dir() {
+        copy_dir(Path::new(&source), &target)?;
+    } else if source.ends_with(".zip") {
+        let target_text = target.display().to_string();
+        process::run(["unzip", "-q", source.as_str(), "-d", target_text.as_str()])
+            .await?
+            .ensure_successful()?;
+    } else {
+        console.error("未知来源：需要 git 地址、本地目录或 .zip 文件");
+        return Ok(());
+    }
+
+    let manifest_path = target.join("plugin.toml");
+    if !manifest_path.is_file() {
+        console.error(format!(
+            "插件目录缺少 plugin.toml：{}",
+            manifest_path.display()
+        ));
+        return Ok(());
+    }
+
+    console.success(format!("已安装到 {}", target.display()));
+
+    if !no_start {
+        plugins.start(&plugin_id).await?;
+        console.success(format!("插件 {plugin_id} 已启动"));
+    }
+
+    Ok(())
+}
+
+/// Stop one plugin or every plugin, then start it again without restarting the core.
+#[command("plugin:reload")]
+pub async fn plugin_reload(
+    id: Option<String>,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    plugins.reload(id.as_deref()).await?;
+    console.success("插件已重载（主程序未重启）");
+
+    Ok(())
+}
+
+/// Start a stopped plugin.
+#[command("plugin:start")]
+pub async fn plugin_start(
+    id: String,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    plugins.start(&id).await?;
+    console.success(format!("插件 {id} 已启动"));
+
+    Ok(())
+}
+
+/// Stop a running plugin.
+#[command("plugin:stop")]
+pub async fn plugin_stop(
+    id: String,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    plugins.stop(&id).await?;
+    console.success(format!("插件 {id} 已停止"));
+
+    Ok(())
+}
+
+/// Remove an installed plugin from disk.
+#[command("plugin:remove")]
+pub async fn plugin_remove(
+    id: String,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let _ = plugins.stop(&id).await;
+    let directory = plugins.dir().join(&id);
+
+    if directory.exists() {
+        std::fs::remove_dir_all(&directory)?;
+    }
+
+    console.success(format!("已删除插件 {id}"));
+
+    Ok(())
+}
+
+/// Check the latest GitHub release.
+#[command("update:check")]
+pub async fn update_check(console: &mut Console) -> laravel::Result<()> {
+    let release = fetch_latest_release().await?;
+    let tag = release["tag_name"].as_str().unwrap_or("unknown");
+
+    console.success(format!("当前版本：{}", env!("CARGO_PKG_VERSION")));
+    console.line(format!("最新发布：{tag}"));
+
+    if let Some(notes) = release["body"].as_str() {
+        let preview: String = notes.lines().take(8).collect::<Vec<_>>().join("\n");
+        console.line(format!("更新说明：\n{preview}"));
+    }
+
+    Ok(())
+}
+
+/// Download and stage the latest release archive.
+#[command("update:apply")]
+pub async fn update_apply(console: &mut Console) -> laravel::Result<()> {
+    let release = fetch_latest_release().await?;
+    let tag = release["tag_name"].as_str().unwrap_or("unknown").to_string();
+    let assets = release["assets"].as_array().cloned().unwrap_or_default();
+
+    let Some(asset) = assets.iter().find(|asset| {
+        asset["name"]
+            .as_str()
+            .map(|name| name.ends_with(".zip"))
+            .unwrap_or(false)
+    }) else {
+        console.error("该发布没有 zip 产物");
+        return Ok(());
+    };
+
+    let name = asset["name"].as_str().unwrap_or("release.zip");
+    let url = asset["browser_download_url"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let config = laravel::config();
+    let hyper = config.section::<Hyper>();
+    let stage = PathBuf::from(&hyper.data_dir).join("update").join(&tag);
+
+    tokio::fs::create_dir_all(&stage).await?;
+
+    console.info(format!("下载 {name} ..."));
+    let response = client::get(url)
+        .header("User-Agent", "hyper-bot")
+        .await?;
+    if response.failed() {
+        console.error(format!("下载失败：HTTP {}", response.status()));
+        return Ok(());
+    }
+
+    let archive = stage.join(name);
+    tokio::fs::write(&archive, response.bytes()).await?;
+    console.success(format!("已下载到 {}", archive.display()));
+
+    let extract = stage.join("extract");
+    let extract_text = extract.display().to_string();
+    let archive_text = archive.display().to_string();
+    process::run(["unzip", "-q", archive_text.as_str(), "-d", extract_text.as_str()])
+        .await?
+        .ensure_successful()?;
+
+    console.success(format!("已解压到 {}", extract.display()));
+    console.warn("替换程序文件与重启由下一步完成；当前运行时不会被覆盖");
+
+    Ok(())
+}
+
+/// Tail the structured hyper log file.
+#[command("logs:tail")]
+pub async fn logs_tail(
+    #[arg(long, default_value_t = 80)] lines: usize,
+    log: Inject<HyperLog>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let path = log.path().clone();
+    let content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    let all: Vec<&str> = content.lines().collect();
+    let start = all.len().saturating_sub(lines);
+
+    for line in &all[start..] {
+        console.line(*line);
+    }
+
+    Ok(())
+}
+
+/// Print environment and configuration checks.
+#[command("doctor")]
+pub async fn doctor(console: &mut Console) -> laravel::Result<()> {
+    let config = laravel::config();
+    let hyper = config.section::<Hyper>();
+    let config = &hyper;
+
+    console.line(format!("hyper-bot {}", env!("CARGO_PKG_VERSION")));
+    console.line(format!("default protocol: {}", config.default_protocol));
+    console.line(format!("data dir: {}", config.data_dir));
+    console.line(format!("plugins dir: {}", config.plugins_dir));
+    console.line(format!("log file: {}", config.log_file));
+    console.line(format!(
+        "satori endpoint: {}",
+        config.satori_endpoint.as_deref().unwrap_or("(未配置)")
+    ));
+    console.line(format!(
+        "satori token: {}",
+        if config.satori_token.as_deref().unwrap_or("").is_empty() {
+            "(未配置)"
+        } else {
+            "(已配置)"
+        }
+    ));
+    console.line(format!(
+        "plugins dir exists: {}",
+        Path::new(&config.plugins_dir).is_dir()
+    ));
+
+    Ok(())
+}
+
+/// Run the bot runtime in the foreground (plugins + protocol client).
+#[command("bot:run")]
+pub async fn bot_run(
+    runtime: Inject<BotRuntime>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    runtime.start().await?;
+    console.success("bot runtime started; press Ctrl+C to stop");
+
+    loop {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
+async fn fetch_latest_release() -> laravel::Result<serde_json::Value> {
+    let response = client::get("https://api.github.com/repos/OIAPI/hyper-bot/releases/latest")
+        .header("User-Agent", "hyper-bot")
+        .accept_json()
+        .await?;
+
+    Ok(response.json::<serde_json::Value>()?)
+}
+
+fn derive_id(source: &str) -> String {
+    let trimmed = source.trim_end_matches('/');
+    let name = trimmed
+        .rsplit('/')
+        .next()
+        .unwrap_or("plugin")
+        .trim_end_matches(".git")
+        .trim_end_matches(".zip");
+
+    let mut id = String::new();
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+            id.push(character.to_ascii_lowercase());
+        } else if !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+
+    let id = id.trim_matches('-').to_string();
+
+    if id.is_empty() {
+        "plugin".to_string()
+    } else {
+        id
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+
+        if source.is_dir() {
+            copy_dir(&source, &target)?;
+        } else {
+            std::fs::copy(&source, &target)?;
+        }
+    }
+
+    Ok(())
+}

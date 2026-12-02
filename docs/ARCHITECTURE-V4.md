@@ -1,0 +1,173 @@
+# Hyper Bot v4 架构（Rust + Laravel Rust + 万物皆插件 + Satori 优先）
+
+> 状态：Phase 1 骨架已可编译运行；主程序与插件进程分离，插件可热重载。
+> 决策来源：2026-12-02 与用户确认（Rust 核心 + 子进程插件；laravel-rust；Vue 3 重写前端；SQLite 默认 + 可选 MySQL/PgSQL；TOML 配置）。
+
+---
+
+## 1. 一句话架构
+
+Rust 主程序（Laravel Rust / Axum + Tokio）只负责「生命周期 + 事件总线 + 存储 + 日志 + 插件监督」；
+协议、WebUI 页面、CLI 命令、定时任务、更新、日志查看都由插件提供；
+插件是独立子进程，通过 JSON-RPC（stdin/stdout 逐行）与主程序通信。
+**改插件 = 重启该插件进程，主程序不重启。**
+
+---
+
+## 2. 目录
+
+```
+hyper-bot/
+├── Cargo.toml
+├── .env                         # APP_* / DB_* / HYPER_*
+├── runtime/                     # 运行时数据（升级永不覆盖）
+│   ├── plugins/<id>/            # 已安装插件（plugin.toml + 入口）
+│   ├── logs/hyper.jsonl         # 结构化日志
+│   ├── update/                  # 更新下载与解压暂存
+│   └── database.sqlite          # 默认 SQLite
+├── src/
+│   ├── app.rs                   # 服务注册、路由、boot 钩子
+│   ├── config/hyper.rs          # HYPER_* 配置段
+│   ├── console/hyper.rs         # CLI：plugin:* / update:* / logs:tail / doctor / bot:run
+│   ├── services/hyper/
+│   │   ├── log.rs               # JSONL 结构化日志
+│   │   ├── plugin.rs            # 插件清单 + 子进程监督 + JSON-RPC
+│   │   ├── satori.rs            # Satori v1 客户端（WS 事件 + HTTP API）
+│   │   └── runtime.rs           # 事件分发到所有插件
+│   ├── http/                    # WebUI/API 处理器
+│   └── routes/                  # web / api / channels
+├── database/migrations/         # hyper_kv / hyper_zset / hyper_logs / hyper_plugins
+└── resources/                   # 前端（Phase 3 重写为 Vue 3）
+```
+
+---
+
+## 3. 插件协议（JSON-RPC 2.0，逐行）
+
+### 3.1 清单 `runtime/plugins/<id>/plugin.toml`
+
+```toml
+id = "echo"
+name = "Echo Plugin"
+version = "0.1.0"
+description = "示例插件"
+entry = ["bash", "run.sh"]      # 任意可执行：Rust / PHP / Go / Shell
+enabled = true
+auto_start = true
+hooks = ["message", "notice"]   # 主程序分发的钩子
+```
+
+### 3.2 握手
+
+主程序启动插件后发送：
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"echo","core":"hyper-bot/0.1","protocol":"satori"}}
+```
+
+插件可回 `result`，并主动发 `ready` 通知。
+
+### 3.3 事件
+
+主程序推送：
+
+```json
+{"jsonrpc":"2.0","method":"event","params":{"sn":1,"type":"message-created","channel":{"id":"..."},"message":{"content":"..."}}}
+```
+
+插件向主程序发：
+
+```json
+{"jsonrpc":"2.0","method":"log","params":{"level":"info","message":"处理完成"}}
+{"jsonrpc":"2.0","method":"message.send","params":{"channel_id":"...","content":"..."}}
+{"jsonrpc":"2.0","method":"storage.get","params":{"key":"foo"}}
+```
+
+（`message.send` / `storage.*` 在 Phase 2 接到主程序能力层。）
+
+### 3.4 热重载 / 软重启
+
+- `plugin:reload <id>`：停止该插件进程 → 重新拉起（主程序不动）；
+- `plugin:reload`：全部插件重载；
+- 插件进程崩溃时由监督器重启并写日志；
+- 主程序可继续服务 WebUI 与其它插件。
+
+---
+
+## 4. 协议：Satori 默认
+
+- 事件：`ws(s)://<endpoint>/v1/events`
+  - 连接后 10s 内发 `IDENTIFY(op=3, body={token, sn})`
+  - 每 10s 发 `PING(op=1)`，收 `PONG(op=2)`
+  - `EVENT(op=0)` 的 `body` 即 Satori 事件
+  - `sn` 用于断线会话恢复
+- API：`POST /v1/{resource}.{method}`
+  - 头：`Authorization: Bearer <token>`、`Satori-Platform`、`Satori-User-ID`
+  - 消息编码：XML 风格元素（`<at id="..."/>`、`<img src="..."/>` 等）
+- 旧协议（OneBot / Milky / QQ 官方）作为**可选插件**，默认不启用；OneBot 仅保留兼容层。
+
+---
+
+## 5. 日志
+
+结构化 JSONL，每行：
+
+```json
+{"ts":1796223647291,"level":"info","channel":"plugin","message":"插件 echo 已启动","fields":{}}
+```
+
+- channel：`runtime` / `plugin` / `satori` / `update` / `cli` / `storage`
+- CLI：`hyper logs:tail --lines 200`
+- WebUI：Phase 3 日志页（过滤 channel/level、实时 tail）
+- 需要记录的关键动作：插件启停/重载、更新检查、更新下载、解压、协议连接/断开、事件分发、CLI 每条命令的执行结果。
+
+---
+
+## 6. CLI
+
+```bash
+hyper doctor
+hyper migrate
+hyper plugin:list
+hyper plugin:install <git-url|dir|zip> [--id name] [--no-start]
+hyper plugin:start|stop|reload|remove <id>
+hyper update:check
+hyper update:apply
+hyper logs:tail --lines 200
+hyper bot:run            # 前台跑机器人（插件 + Satori）
+hyper                    # 默认：HTTP 服务 + WebUI + 机器人
+```
+
+插件安装目标为 `runtime/plugins/<id>/`；旧的 `help.php` 安装命令将改为调用同一套安装逻辑（Phase 2）。
+
+---
+
+## 7. 数据库
+
+默认 SQLite（`runtime/database.sqlite`），`Cargo.toml` 切 feature 可换 MySQL/PgSQL。
+
+表：
+
+- `hyper_kv(k PRIMARY KEY, v TEXT, expires_at BIGINT)`
+- `hyper_zset(id, k, member, score_micros)` + `(k, score_micros)` 索引
+- `hyper_logs(id, level, channel, message, fields, created_at)`
+- `hyper_plugins(id, name, version, status, enabled, updated_at)`
+
+账号作用域沿用 `acct:{账号}:` 前缀（Phase 2 接入）。
+
+---
+
+## 8. 分阶段
+
+- **Phase 1（已完成骨架）**：Rust 核心、配置、迁移、JSONL 日志、插件监督 + JSON-RPC、Satori WS/API 客户端、CLI（plugin/update/logs/doctor）。
+- **Phase 2**：插件能力层（message.send、storage、http、schedule、config、ui）、PHP 插件宿主（让现有 6 个插件可迁移）、更新替换与重启策略、账号/权限。
+- **Phase 3**：Vue 3 + Vite 前端重写、WebUI API、日志/插件/协议页面、Inertia 接入。
+- **Phase 4**：内置插件迁移（Bottle/Draw/Fq/Idea/Msg/Reply → 新钩子），发布流程。
+
+---
+
+## 9. 已知取舍
+
+- laravel-rust 目前是 0.x beta，API 可能破坏性变化；Cargo.lock 需锁定版本，升级前先跑测试。
+- 子进程插件有进程间开销，但换来真正的热重载与语言无关；高频路径（协议收发）保留在主程序内。
+- 前端构建使用 Node（仅构建期），运行期不依赖 Node/Python。

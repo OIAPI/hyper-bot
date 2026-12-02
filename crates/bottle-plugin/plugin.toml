@@ -1,0 +1,9 @@
+id = "bottle"
+name = "漂流瓶"
+version = "0.1.0"
+description = "随机、丢、捡、回复漂流瓶"
+kind = "extension"
+entry = ["libbottle_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

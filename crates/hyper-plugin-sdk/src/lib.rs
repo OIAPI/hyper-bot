@@ -288,7 +288,10 @@ impl Hyper {
     // ---------------- HTTP（同步） ----------------
 
     pub fn http_get(&self, url: &str) -> Result<String, String> {
-        let response = ureq::get(url).call().map_err(|error| error.to_string())?;
+        let response = ureq::get(url)
+            .timeout(std::time::Duration::from_secs(10))
+            .call()
+            .map_err(|error| error.to_string())?;
         response.into_string().map_err(|error| error.to_string())
     }
 
@@ -297,7 +300,7 @@ impl Hyper {
         url: &str,
         headers: &[(&str, &str)],
     ) -> Result<String, String> {
-        let mut request = ureq::get(url);
+        let mut request = ureq::get(url).timeout(std::time::Duration::from_secs(10));
         for (name, value) in headers {
             request = request.set(name, value);
         }
@@ -307,6 +310,7 @@ impl Hyper {
 
     pub fn http_post_json(&self, url: &str, body: serde_json::Value) -> Result<String, String> {
         let response = ureq::post(url)
+            .timeout(std::time::Duration::from_secs(10))
             .send_json(body)
             .map_err(|error| error.to_string())?;
         response.into_string().map_err(|error| error.to_string())
@@ -314,6 +318,7 @@ impl Hyper {
 
     pub fn http_post_json_bytes(&self, url: &str, body: serde_json::Value) -> Result<Vec<u8>, String> {
         let response = ureq::post(url)
+            .timeout(std::time::Duration::from_secs(10))
             .send_json(body)
             .map_err(|error| error.to_string())?;
         let mut bytes = Vec::new();

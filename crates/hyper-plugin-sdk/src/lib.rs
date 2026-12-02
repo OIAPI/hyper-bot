@@ -4,6 +4,8 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
 
+pub mod elements;
+
 pub const ABI_VERSION: u32 = 1;
 
 /// 宿主调用钩子时写入插件提供的缓冲区，避免跨分配器释放。
@@ -52,6 +54,16 @@ pub struct Session {
     pub message_id: String,
     #[serde(default)]
     pub content: String,
+    /// 去掉标签后的纯文本（由主程序计算）
+    #[serde(default)]
+    pub plain_text: String,
+    /// 命令匹配用文本（已去掉开头 @机器人）
+    #[serde(default)]
+    pub command_text: String,
+    #[serde(default)]
+    pub self_name: String,
+    #[serde(default)]
+    pub mentions: Vec<String>,
     #[serde(default)]
     pub is_direct: bool,
     #[serde(default)]
@@ -62,18 +74,25 @@ pub struct Session {
 }
 
 impl Session {
-    /// 去掉开头对机器人的 @ 及空白（简化版，与 Satori 的 stripped content 对齐）。
+    /// 去掉标签、开头对机器人的 @ 及空白后的文本。
     pub fn stripped_content(&self) -> &str {
-        let mut text = self.content.trim_start();
-
-        while let Some(rest) = text.strip_prefix("<at ") {
-            match rest.find("/>") {
-                Some(end) => text = rest[end + 2..].trim_start(),
-                None => break,
-            }
+        if !self.command_text.is_empty() {
+            return self.command_text.trim();
         }
 
-        text
+        let text = if self.plain_text.is_empty() {
+            self.content.trim_start()
+        } else {
+            self.plain_text.trim()
+        };
+
+        if self.self_name.is_empty() {
+            return text;
+        }
+
+        text.strip_prefix(&format!("@{}", self.self_name))
+            .unwrap_or(text)
+            .trim_start()
     }
 
     pub fn user_name(&self) -> &str {

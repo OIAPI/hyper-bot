@@ -1201,6 +1201,7 @@ name = "hyper-bot"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "hyper-plugin-sdk",
  "laravel-rust",
  "mimalloc",
  "reqwest 0.12.28",

@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use hyper_plugin_sdk::elements;
+
 use super::log::HyperLog;
 use super::plugin::PluginHost;
 
@@ -141,6 +143,31 @@ impl BotRuntime {
         } else {
             "member"
         };
+        let content = message
+            .and_then(|message| message.get("content"))
+            .and_then(|content| content.as_str())
+            .unwrap_or("");
+        let plain_text = elements::plain_text(content);
+        let mentions: Vec<String> = elements::parse(content)
+            .into_iter()
+            .filter(|element| element.kind == "at")
+            .filter_map(|element| element.attr("id").map(str::to_string))
+            .collect();
+        let self_name = login
+            .and_then(|login| login.get("user"))
+            .and_then(|user| user.get("name"))
+            .and_then(|name| name.as_str())
+            .unwrap_or("");
+        let command_text = if self_name.is_empty() {
+            plain_text.trim().to_string()
+        } else {
+            plain_text
+                .trim()
+                .strip_prefix(&format!("@{self_name}"))
+                .unwrap_or(plain_text.trim())
+                .trim_start()
+                .to_string()
+        };
 
         serde_json::json!({
             "platform": login
@@ -171,10 +198,11 @@ impl BotRuntime {
                 .and_then(|message| message.get("id"))
                 .and_then(|id| id.as_str())
                 .unwrap_or(""),
-            "content": message
-                .and_then(|message| message.get("content"))
-                .and_then(|content| content.as_str())
-                .unwrap_or(""),
+            "content": content,
+            "plain_text": plain_text,
+            "command_text": command_text,
+            "self_name": self_name,
+            "mentions": mentions,
             "is_direct": channel
                 .and_then(|channel| channel.get("type"))
                 .and_then(|kind| kind.as_i64())

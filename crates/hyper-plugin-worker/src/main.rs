@@ -117,8 +117,15 @@ fn run_commands(
     event_id: &Value,
 ) -> bool {
     let content = session
-        .get("content")
+        .get("command_text")
         .and_then(|content| content.as_str())
+        .filter(|content| !content.is_empty())
+        .or_else(|| {
+            session
+                .get("plain_text")
+                .and_then(|content| content.as_str())
+        })
+        .or_else(|| session.get("content").and_then(|content| content.as_str()))
         .unwrap_or("");
 
     for command in commands {
@@ -150,7 +157,9 @@ fn run_commands(
 
         let mut command_session = session.clone();
         if let Some(object) = command_session.as_object_mut() {
-            object.insert("content".to_string(), Value::String(arguments));
+            object.insert("content".to_string(), Value::String(arguments.clone()));
+            object.insert("plain_text".to_string(), Value::String(arguments.clone()));
+            object.insert("command_text".to_string(), Value::String(arguments));
         }
         let command_payload = serde_json::to_string(&command_session).unwrap_or_default();
 

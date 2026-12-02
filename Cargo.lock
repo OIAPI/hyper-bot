@@ -2508,6 +2508,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "msg-plugin"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hyper-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "multer"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

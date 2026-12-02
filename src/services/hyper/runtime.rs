@@ -148,8 +148,9 @@ impl BotRuntime {
             .and_then(|content| content.as_str())
             .unwrap_or("");
         let plain_text = elements::plain_text(content);
-        let mentions: Vec<String> = elements::parse(content)
-            .into_iter()
+        let parsed_elements = elements::parse(content);
+        let mentions: Vec<String> = parsed_elements
+            .iter()
             .filter(|element| element.kind == "at")
             .filter_map(|element| element.attr("id").map(str::to_string))
             .collect();
@@ -203,6 +204,7 @@ impl BotRuntime {
             "command_text": command_text,
             "self_name": self_name,
             "mentions": mentions,
+            "elements": parsed_elements,
             "is_direct": channel
                 .and_then(|channel| channel.get("type"))
                 .and_then(|kind| kind.as_i64())

@@ -229,8 +229,11 @@ fn dispatch(hooks: &[Hook], payload: &str, event_id: &Value) {
     }
 }
 
+static EMIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn emit_action(action: &str, event_id: &Value) {
     let action = serde_json::from_str::<Value>(action).unwrap_or(Value::String(action.to_string()));
+    let _guard = EMIT_LOCK.lock();
     let _ = writeln!(
         std::io::stdout(),
         "{}",

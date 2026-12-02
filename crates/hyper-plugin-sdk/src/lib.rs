@@ -65,6 +65,8 @@ pub struct Session {
     #[serde(default)]
     pub mentions: Vec<String>,
     #[serde(default)]
+    pub elements: Vec<elements::Element>,
+    #[serde(default)]
     pub is_direct: bool,
     #[serde(default)]
     pub user_name: String,
@@ -110,6 +112,13 @@ impl Session {
 pub struct Hyper {
     host: HostApi,
 }
+
+// Safety: Hyper only stores the host API table + opaque context pointer.
+// Plugin callbacks run on the worker's main thread (or SDK timer threads);
+// host functions are thread-safe: log uses stderr, emit serializes stdout,
+// register_* only runs during plugin init.
+unsafe impl Send for Hyper {}
+unsafe impl Sync for Hyper {}
 
 impl Hyper {
     pub fn new(host: HostApi) -> Self {
@@ -283,11 +292,36 @@ impl Hyper {
         response.into_string().map_err(|error| error.to_string())
     }
 
+    pub fn http_get_with_headers(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<String, String> {
+        let mut request = ureq::get(url);
+        for (name, value) in headers {
+            request = request.set(name, value);
+        }
+        let response = request.call().map_err(|error| error.to_string())?;
+        response.into_string().map_err(|error| error.to_string())
+    }
+
     pub fn http_post_json(&self, url: &str, body: serde_json::Value) -> Result<String, String> {
         let response = ureq::post(url)
             .send_json(body)
             .map_err(|error| error.to_string())?;
         response.into_string().map_err(|error| error.to_string())
+    }
+
+    pub fn http_post_json_bytes(&self, url: &str, body: serde_json::Value) -> Result<Vec<u8>, String> {
+        let response = ureq::post(url)
+            .send_json(body)
+            .map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        response
+            .into_reader()
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        Ok(bytes)
     }
 }
 

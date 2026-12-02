@@ -1,0 +1,9 @@
+id = "msg"
+name = "Msg 杂项"
+version = "0.1.0"
+description = "报表、表情包、访问、镜像等杂项功能"
+kind = "extension"
+entry = ["libmsg_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

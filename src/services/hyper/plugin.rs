@@ -90,6 +90,7 @@ pub struct PluginHost {
     next_event_id: Arc<AtomicU64>,
     enabled_overrides: Arc<std::sync::Mutex<HashMap<String, bool>>>,
     config_schemas: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    ready_waiters: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
 }
 
 impl PluginHost {
@@ -114,6 +115,7 @@ impl PluginHost {
             next_event_id: Arc::new(AtomicU64::new(1)),
             enabled_overrides: Arc::new(std::sync::Mutex::new(enabled_overrides)),
             config_schemas: Arc::new(Mutex::new(HashMap::new())),
+            ready_waiters: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -333,6 +335,17 @@ impl PluginHost {
             .unwrap_or(0);
         let stdin = Arc::new(Mutex::new(stdin));
 
+        let ready_rx = if native {
+            let (ready_tx, ready_rx) = oneshot::channel();
+            self.ready_waiters
+                .lock()
+                .await
+                .insert(id.to_string(), ready_tx);
+            Some(ready_rx)
+        } else {
+            None
+        };
+
         let log = self.log.clone();
         let plugin_id = id.to_string();
         let events_tx = self.events_tx.clone();
@@ -340,12 +353,21 @@ impl PluginHost {
         let pending = self.pending.clone();
         let event_cache = self.event_cache.clone();
         let config_schemas = self.config_schemas.clone();
+        let ready_waiters = self.ready_waiters.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
                     continue;
                 };
+
+                if value.get("ready").is_some() {
+                    let waiter = ready_waiters.lock().await.remove(&plugin_id);
+                    if let Some(waiter) = waiter {
+                        let _ = waiter.send(());
+                    }
+                    continue;
+                }
 
                 if let Some(schema) = value.get("config_schema").cloned() {
                     config_schemas
@@ -458,6 +480,17 @@ impl PluginHost {
                 pid,
             },
         );
+
+        if let Some(ready_rx) = ready_rx {
+            match tokio::time::timeout(Duration::from_secs(5), ready_rx).await {
+                Ok(Ok(())) => {}
+                _ => {
+                    self.log
+                        .warn("plugin", &format!("插件 {id} 5 秒内未上报 ready"))
+                        .await;
+                }
+            }
+        }
 
         self.log.info("plugin", &format!("插件 {id} 已启动")).await;
 

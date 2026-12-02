@@ -224,6 +224,8 @@ impl BotRuntime {
                     "channel_id": channel_id,
                     "user_id": user_id,
                     "content": content,
+                    "plain_text": content,
+                    "command_text": content,
                     "is_direct": true,
                     "role": "owner",
                 }),

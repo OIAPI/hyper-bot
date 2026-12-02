@@ -1,0 +1,9 @@
+id = "reply"
+name = "词条回复"
+version = "0.1.0"
+description = "根据关键词回复内容；支持 reply add/del/list/clear"
+kind = "extension"
+entry = ["libreply_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

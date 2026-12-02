@@ -63,6 +63,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             registry.hooks.len(),
             registry.commands.len()
         );
+        let _ = writeln!(
+            std::io::stdout(),
+            "{}",
+            json!({
+                "ready": true,
+                "hooks": registry.hooks.len(),
+                "commands": registry.commands.len(),
+            })
+        );
+        let _ = std::io::stdout().flush();
 
         let stdin = std::io::stdin();
         for line in stdin.lock().lines() {

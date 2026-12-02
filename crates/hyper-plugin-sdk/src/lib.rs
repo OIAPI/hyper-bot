@@ -1,7 +1,8 @@
-//! Hyper Bot 原生插件 SDK：插件作者只看到 Context / Session / 钩子，
+//! Hyper Bot 原生插件 SDK：插件作者只看到 Hyper / Session / 钩子，
 //! 与宿主的通信由插件 worker 负责。
 
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::path::PathBuf;
 
 pub const ABI_VERSION: u32 = 1;
 
@@ -78,21 +79,28 @@ impl Session {
     }
 }
 
-pub struct Context {
+/// 插件上下文。钩子返回 Some(action) 表示消费这条事件；
+/// 返回 None 表示交给后续插件（等价于 LuckyLilliaBot 的 next()）。
+pub struct Hyper {
     host: HostApi,
 }
 
-impl Context {
+impl Hyper {
     pub fn new(host: HostApi) -> Self {
         Self { host }
+    }
+
+    /// 插件自己的数据目录（插件目录下的 data/）。
+    pub fn data_dir(&self) -> PathBuf {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("data")
     }
 
     pub fn log(&self, level: &str, message: &str) {
         let level = CString::new(level).unwrap_or_default();
         let message = CString::new(message).unwrap_or_default();
-        unsafe {
-            (self.host.log)(self.host.host_ctx, level.as_ptr(), message.as_ptr());
-        }
+        (self.host.log)(self.host.host_ctx, level.as_ptr(), message.as_ptr());
     }
 
     /// 注册消息钩子：返回 None 表示不处理，返回 Some(JSON) 表示动作。
@@ -103,12 +111,26 @@ impl Context {
         self.register_hook("bot/message", handler);
     }
 
-    /// 注册事件钩子（notice/request/meta 等）。
+    /// 注册通用事件钩子（notice/request/meta 等）。
     pub fn on_event<F>(&mut self, handler: F)
     where
         F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
     {
         self.register_hook("bot/event", handler);
+    }
+
+    pub fn on_notice<F>(&mut self, handler: F)
+    where
+        F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
+    {
+        self.register_hook("bot/notice", handler);
+    }
+
+    pub fn on_request<F>(&mut self, handler: F)
+    where
+        F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
+    {
+        self.register_hook("bot/request", handler);
     }
 
     pub fn register_hook<F>(&mut self, hook: &str, handler: F)
@@ -117,17 +139,15 @@ impl Context {
     {
         let name = CString::new(hook).unwrap_or_default();
         let user = Box::into_raw(Box::new(handler)) as *mut c_void;
-        unsafe {
-            (self.host.register_hook)(
-                self.host.host_ctx,
-                name.as_ptr(),
-                trampoline::<F>,
-                user,
-            );
-        }
+        (self.host.register_hook)(
+            self.host.host_ctx,
+            name.as_ptr(),
+            trampoline::<F>,
+            user,
+        );
     }
 
-    /// 简单命令注册：命令文本直接作为 payload 的 content 传给回调。
+    /// 命令注册：命令文本作为 payload 的 content 传给回调。
     pub fn command<F>(&mut self, name: &str, description: &str, handler: F)
     where
         F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
@@ -135,15 +155,103 @@ impl Context {
         let name = CString::new(name).unwrap_or_default();
         let description = CString::new(description).unwrap_or_default();
         let user = Box::into_raw(Box::new(handler)) as *mut c_void;
-        unsafe {
-            (self.host.register_command)(
-                self.host.host_ctx,
-                name.as_ptr(),
-                description.as_ptr(),
-                trampoline::<F>,
-                user,
-            );
+        (self.host.register_command)(
+            self.host.host_ctx,
+            name.as_ptr(),
+            description.as_ptr(),
+            trampoline::<F>,
+            user,
+        );
+    }
+
+    // ---------------- 文件存储 ----------------
+
+    /// 可克隆的存储句柄，便于在钩子闭包里使用（避免借用 hyper）。
+    pub fn storage(&self) -> Storage {
+        Storage {
+            root: self.data_dir(),
         }
+    }
+
+    fn storage_path(&self, key: &str) -> PathBuf {
+        let safe: String = key
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.data_dir().join(format!("{safe}.json"))
+    }
+
+    pub fn storage_get(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.storage_path(key)).ok()
+    }
+
+    pub fn storage_set(&self, key: &str, value: &str) -> bool {
+        let path = self.storage_path(key);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, value).is_ok()
+    }
+
+    pub fn storage_del(&self, key: &str) -> bool {
+        std::fs::remove_file(self.storage_path(key)).is_ok()
+    }
+
+    // ---------------- HTTP（同步） ----------------
+
+    pub fn http_get(&self, url: &str) -> Result<String, String> {
+        let response = ureq::get(url).call().map_err(|error| error.to_string())?;
+        response.into_string().map_err(|error| error.to_string())
+    }
+
+    pub fn http_post_json(&self, url: &str, body: serde_json::Value) -> Result<String, String> {
+        let response = ureq::post(url)
+            .send_json(body)
+            .map_err(|error| error.to_string())?;
+        response.into_string().map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Clone)]
+pub struct Storage {
+    root: PathBuf,
+}
+
+impl Storage {
+    fn path(&self, key: &str) -> PathBuf {
+        let safe: String = key
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.root.join(format!("{safe}.json"))
+    }
+
+    pub fn get(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.path(key)).ok()
+    }
+
+    pub fn set(&self, key: &str, value: &str) -> bool {
+        let path = self.path(key);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, value).is_ok()
+    }
+
+    pub fn del(&self, key: &str) -> bool {
+        std::fs::remove_file(self.path(key)).is_ok()
     }
 }
 
@@ -192,8 +300,8 @@ macro_rules! export_plugin {
             if api.abi_version != $crate::ABI_VERSION {
                 return core::ptr::null_mut();
             }
-            let mut ctx = $crate::Context::new(api);
-            $apply(&mut ctx);
+            let mut hyper = $crate::Hyper::new(api);
+            $apply(&mut hyper);
             core::ptr::null_mut()
         }
 

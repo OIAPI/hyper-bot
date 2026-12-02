@@ -1,15 +1,29 @@
-use hyper_plugin_sdk::{Context, export_plugin};
+use hyper_plugin_sdk::{Hyper, export_plugin};
 
-fn apply(ctx: &mut Context) {
-    ctx.on_message(|session| {
+fn apply(hyper: &mut Hyper) {
+    let storage = hyper.storage();
+
+    hyper.on_message(move |session| {
         if session.stripped_content() == "ping" {
-            Some(r#"{"type":"reply","content":"pong"}"#.to_string())
-        } else {
-            None
+            return Some(r#"{"type":"reply","content":"pong"}"#.to_string());
         }
+
+        if session.stripped_content() == "count" {
+            let count = storage
+                .get("count")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0)
+                + 1;
+            storage.set("count", &count.to_string());
+            return Some(format!(
+                r#"{{"type":"reply","content":"count={count}"}}"#
+            ));
+        }
+
+        None
     });
 
-    ctx.command("hello", "打个招呼", |session| {
+    hyper.command("hello", "打个招呼", |session| {
         Some(format!(
             r#"{{"type":"reply","content":"你好，{}"}}"#,
             session.user_name()

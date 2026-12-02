@@ -95,10 +95,10 @@ hooks = ["message", "notice"]   # 主程序分发的钩子
 业务插件优先用 Rust 原生 ABI，写法与 LuckyLilliaBot 的 `apply(ctx)` 类似：
 
 ```rust
-use hyper_plugin_sdk::{Context, export_plugin};
+use hyper_plugin_sdk::{Hyper, export_plugin};
 
-fn apply(ctx: &mut Context) {
-    ctx.on_message(|session| {
+fn apply(hyper: &mut Hyper) {
+    hyper.on_message(|session| {
         if session.stripped_content() == "ping" {
             Some(r#"{"type":"reply","content":"pong"}"#.to_string())
         } else {
@@ -109,6 +109,11 @@ fn apply(ctx: &mut Context) {
 
 export_plugin!(apply);
 ```
+
+- 返回 `Some(action)` = 消费该事件；返回 `None` = 交给后续插件（等价于 `next()`）；
+- 钩子：`on_message` / `on_event` / `on_notice` / `on_request` / `command`；
+- 能力：`hyper.log`、`hyper.storage()`（插件目录下 data/ 的 JSON 文件）、
+  `hyper.http_get`、`hyper.http_post_json`；
 
 - 编译为 `cdylib`（`libhello_plugin.so`），清单 `entry = ["libhello_plugin.so"]`；
 - 主程序不直接 dlopen：由 `hyper-plugin-worker` 独立进程加载 `.so`、注册钩子、执行回调；

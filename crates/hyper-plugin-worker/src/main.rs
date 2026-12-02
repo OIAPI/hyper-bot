@@ -99,12 +99,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn dispatch(hooks: &[Hook], payload: &str, event_id: &Value) {
     for hook in hooks {
-        if hook.name != "bot/message" && hook.name != "bot/event" {
+        if hook.name != "bot/message"
+            && hook.name != "bot/event"
+            && hook.name != "bot/notice"
+            && hook.name != "bot/request"
+        {
             continue;
         }
 
         if let Some(action) = call_hook(hook.callback, hook.user, payload) {
             emit_action(&action, event_id);
+            return;
         }
     }
 }

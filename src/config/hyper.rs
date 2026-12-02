@@ -22,6 +22,9 @@ pub struct Hyper {
 
     #[env("HYPER_AUTOSTART", default = "1")]
     pub autostart: String,
+
+    #[env("HYPER_GITHUB_TOKEN")]
+    pub github_token: Option<String>,
 }
 
 impl Hyper {

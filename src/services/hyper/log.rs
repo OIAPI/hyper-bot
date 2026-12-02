@@ -1,14 +1,13 @@
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct HyperLog {
     path: PathBuf,
-    file: Arc<Mutex<Option<tokio::fs::File>>>,
+    file: Arc<Mutex<Option<File>>>,
 }
 
 impl HyperLog {
@@ -16,7 +15,7 @@ impl HyperLog {
         let path = path.as_ref().to_path_buf();
 
         if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
+            std::fs::create_dir_all(parent)?;
         }
 
         Ok(Self {
@@ -32,7 +31,7 @@ impl HyperLog {
     pub async fn write(&self, level: &str, channel: &str, message: &str, fields: serde_json::Value) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
+            .map(|duration| duration.as_millis())
             .unwrap_or(0);
         let record = serde_json::json!({
             "ts": now,
@@ -43,14 +42,12 @@ impl HyperLog {
         });
         let line = format!("{record}\n");
 
-        let mut guard = self.file.lock().await;
+        let Ok(mut guard) = self.file.lock() else {
+            return;
+        };
+
         if guard.is_none() {
-            match tokio::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-                .await
-            {
+            match OpenOptions::new().create(true).append(true).open(&self.path) {
                 Ok(file) => *guard = Some(file),
                 Err(error) => {
                     tracing::warn!(error = %error, path = %self.path.display(), "hyper log open failed");
@@ -60,7 +57,7 @@ impl HyperLog {
         }
 
         if let Some(file) = guard.as_mut()
-            && let Err(error) = file.write_all(line.as_bytes()).await
+            && let Err(error) = file.write_all(line.as_bytes())
         {
             tracing::warn!(error = %error, "hyper log write failed");
         }

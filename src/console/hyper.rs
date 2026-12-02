@@ -178,7 +178,13 @@ pub async fn plugin_remove(
 #[command("update:check")]
 pub async fn update_check(console: &mut Console) -> laravel::Result<()> {
     let release = fetch_latest_release().await?;
-    let tag = release["tag_name"].as_str().unwrap_or("unknown");
+    let Some(tag) = release["tag_name"].as_str() else {
+        let message = release["message"]
+            .as_str()
+            .unwrap_or("GitHub API returned no tag_name");
+        console.error(format!("检查更新失败：{message}"));
+        return Ok(());
+    };
 
     console.success(format!("当前版本：{}", env!("CARGO_PKG_VERSION")));
     console.line(format!("最新发布：{tag}"));
@@ -311,10 +317,28 @@ pub async fn bot_run(
 }
 
 async fn fetch_latest_release() -> laravel::Result<serde_json::Value> {
-    let response = client::get("https://api.github.com/repos/OIAPI/hyper-bot/releases/latest")
+    let config = laravel::config();
+    let hyper = config.section::<Hyper>();
+
+    let mut request = client::get("https://api.github.com/repos/OIAPI/hyper-bot/releases/latest")
         .header("User-Agent", "hyper-bot")
-        .accept_json()
-        .await?;
+        .accept_json();
+
+    if let Some(token) = &hyper.github_token
+        && !token.is_empty()
+    {
+        request = request.token(token.as_str());
+    }
+
+    let response = request.await?;
+
+    if response.failed() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("GitHub API HTTP {}", response.status()),
+        )
+        .into());
+    }
 
     Ok(response.json::<serde_json::Value>()?)
 }

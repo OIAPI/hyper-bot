@@ -1,0 +1,8 @@
+id = "echo"
+name = "Echo Plugin"
+version = "0.1.0"
+description = "最小子进程插件示例：JSON-RPC 握手、日志、事件回显"
+entry = ["bash", "run.sh"]
+enabled = true
+auto_start = true
+hooks = ["message"]

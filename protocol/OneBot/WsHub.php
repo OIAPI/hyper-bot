@@ -167,6 +167,12 @@ class WsHub {
 	private static function notice(string $key, string $message): void {
 		static $last = [];
 		$now = time();
+		if (count($last) > 500) {
+			$last = array_filter($last, static fn(int $ts): bool => $ts + 60 > $now);
+			if (count($last) > 500) {
+				$last = array_slice($last, -200, null, true);
+			}
+		}
 		if (($last[$key] ?? 0) + 60 > $now) {
 			Logger::debug($message);
 			return;
@@ -335,7 +341,7 @@ class WsHub {
 
 			// 2) 接收服务端帧（最多阻塞 50ms）
 			$frame = $client->recv(0.05);
-			if ($frame === false || $frame === null) {
+			if ($frame === false || $frame === null || $frame === '') {
 				$err = (int)$client->errCode;
 				// 110=ETIMEDOUT：50ms 没包是正常空闲，不能当断线
 				if ($err === self::readTimeoutCode()) continue;
@@ -344,9 +350,17 @@ class WsHub {
 					Logger::warning('[OneBot-WS] 正向 WS 连接回收 | errCode=' . $err);
 					break;
 				}
+				Coroutine::sleep(0.05);
 				continue;
 			}
-			if (!$frame instanceof \Swoole\WebSocket\Frame) continue;
+			if (!$frame instanceof \Swoole\WebSocket\Frame) {
+				Coroutine::sleep(0.05);
+				continue;
+			}
+			if (defined('WEBSOCKET_OPCODE_CLOSE') && (int)$frame->opcode === \WEBSOCKET_OPCODE_CLOSE) {
+				Logger::info('[OneBot-WS] 收到关闭帧，退出正向 WS 循环');
+				break;
+			}
 			if ((int)$frame->opcode === \WEBSOCKET_OPCODE_PING) continue;
 			$data = json_decode((string)$frame->data, true);
 			if (!is_array($data)) continue;
@@ -438,14 +452,14 @@ class WsHub {
 		$echo = $payload['echo'];
 		$channel = new Channel(1);
 		self::$pending[$echo] = $channel;
-
-		if (!self::pushPayload($payload, $fd)) {
+		try {
+			if (!self::pushPayload($payload, $fd)) {
+				return null;
+			}
+			$response = $channel->pop($timeout);
+		} finally {
 			unset(self::$pending[$echo]);
-			return null;
 		}
-
-		$response = $channel->pop($timeout);
-		unset(self::$pending[$echo]);
 		if ($response === false) {
 			Logger::warning("[OneBot-WS] API 调用超时：{$action}（{$timeout}s），不回落 HTTP 以免重复发送");
 			return false;

@@ -73,7 +73,11 @@ class HttpServer {
 				'document_root' => __root__ . '/public',
 				'enable_static_handler' => true,
 				'daemonize' => false,
-				'log_file' => __logger__ . '/logger.log',
+				// 限制默认 Worker 数与最大请求数，避免低内存机器多进程膨胀及长期运行碎片累积
+				'worker_num' => max(1, Env::int('http.worker_num', function_exists('swoole_cpu_num') ? min(2, max(1, swoole_cpu_num())) : 2)),
+				'max_request' => max(0, Env::int('http.max_request', 10000)),
+				// 与 Utils\Logger 的 logger.log 分开：避免后者按 8MB rename/unlink 时 Swoole 仍向已删除 inode 写入
+				'log_file' => __logger__ . '/swoole.log',
 				'log_rotation' => SWOOLE_LOG_ROTATION_DAILY,
 				// WebSocket 支持（OneBot 反向 WS / Milky WS 服务端）
 				// 说明：握手与鉴权在 WsHub::onOpen 中完成，这里保持 Swoole 默认自动握手
@@ -242,10 +246,17 @@ class HttpServer {
 		$this->shell->banner();
 
 		Event::add(STDIN, function ($fd) {
+			if (feof($fd)) {
+				Event::del($fd);
+				return;
+			}
 			$chars = '';
 			$startTime = microtime(true);
 			while (microtime(true) - $startTime < 0.05 && strlen($chars) < 512) {
-				if (feof($fd)) break;
+				if (feof($fd)) {
+					Event::del($fd);
+					break;
+				}
 				$char = fgetc($fd);
 				if ($char === false) break;
 				$chars .= $char;
@@ -590,6 +601,8 @@ HELP;
 	 * @param int $workerId Worker进程ID
 	 */
 	public function onWorkerStart(SwooleHttpServer $server, int $workerId): void {
+		// 先清理历史定时器，再注册 worker 0 的周期调度（之前顺序写反会把刚注册的 tick 清掉）
+		Timer::clearAll();
 		// 定时任务只在 worker 0 里跑，避免多 worker 重复执行
 		if ($workerId === 0 && class_exists(\Swoole\Timer::class)) {
 			\Swoole\Timer::tick(30000, static function (): void {
@@ -600,7 +613,6 @@ HELP;
 				}
 			});
 		}
-		Timer::clearAll();
 
 		// 插件必须在 Worker 里加载，且每次 WorkerStart 都清一遍 OPcache：
 		// Swoole reload 会 fork 新 worker，但 master 里加载过的类 / 旧字节码不会自动消失。

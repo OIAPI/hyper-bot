@@ -213,7 +213,7 @@ class EventClient {
 
 		while (self::$running && self::$ws !== null) {
 			$frame = self::$ws->recv(1.0);
-			if ($frame === false || $frame === null) {
+			if ($frame === false || $frame === null || $frame === '') {
 				$client = self::$ws;
 				if ($client === null) break;
 				$err = (int)$client->errCode;
@@ -228,9 +228,18 @@ class EventClient {
 					Logger::warning('[QqBot] 网关断开 | errCode=' . $err);
 					break;
 				}
+				// 避免对端半关闭返回空帧但 connected 未置 false 时 0 延迟空转
+				Coroutine::sleep(0.05);
 				continue;
 			}
-			if (!$frame instanceof \Swoole\WebSocket\Frame) continue;
+			if (!$frame instanceof \Swoole\WebSocket\Frame) {
+				Coroutine::sleep(0.05);
+				continue;
+			}
+			if (defined('WEBSOCKET_OPCODE_CLOSE') && (int)$frame->opcode === \WEBSOCKET_OPCODE_CLOSE) {
+				Logger::info('[QqBot] 收到关闭帧，退出网关循环');
+				break;
+			}
 			$payload = json_decode((string)$frame->data, true);
 			if (!is_array($payload)) continue;
 			self::handlePayload($payload, 'gateway');
@@ -470,13 +479,25 @@ class EventClient {
 		} elseif (is_array($sceneExt)) {
 			$eventId = (string)($sceneExt['event_id'] ?? ($sceneExt['ext'] ?? ''));
 		}
+		$now = time();
+		// 定期清理已过期条目并限制上限，避免长期运行内存无界增长
+		if (count(self::$passive) >= 1000) {
+			foreach (self::$passive as $k => $v) {
+				if (($v['expires'] ?? 0) <= $now) {
+					unset(self::$passive[$k]);
+				}
+			}
+			if (count(self::$passive) >= 2000) {
+				self::$passive = array_slice(self::$passive, -1000, null, true);
+			}
+		}
+		unset(self::$passive[$key]);
 		self::$passive[$key] = [
 			'msg_id'   => $msgId,
 			'event_id' => $eventId,
-			'expires'  => time() + $ttl,
+			'expires'  => $now + $ttl,
 			'seq'      => 1,
 			'kind'     => $t,
-			'raw'      => $d,
 		];
 	}
 

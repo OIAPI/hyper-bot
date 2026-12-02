@@ -286,7 +286,13 @@ class Logger
 
     public static function debug(string $msg, ?int $timeout = null): void
     {
-        if (!defined('debug') || constant('debug') === false) {
+        if (defined('debug')) {
+            if (constant('debug') === false) {
+                return;
+            }
+        } elseif (!class_exists(\Core\App::class, false)
+            || \Core\App::current() === null
+            || !\Core\Config::bool('app.debug', false)) {
             return;
         }
         self::log('debug', $msg, $timeout);

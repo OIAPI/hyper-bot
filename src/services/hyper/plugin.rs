@@ -88,6 +88,8 @@ pub struct PluginHost {
     event_cache: Arc<Mutex<HashMap<u64, serde_json::Value>>>,
     next_id: Arc<AtomicU64>,
     next_event_id: Arc<AtomicU64>,
+    enabled_overrides: Arc<std::sync::Mutex<HashMap<String, bool>>>,
+    config_schemas: Arc<Mutex<HashMap<String, serde_json::Value>>>,
 }
 
 impl PluginHost {
@@ -96,6 +98,7 @@ impl PluginHost {
         tokio::fs::create_dir_all(&dir).await?;
         let (events_tx, events_rx) = mpsc::channel(1024);
         let (actions_tx, actions_rx) = mpsc::channel(1024);
+        let enabled_overrides = Self::load_state(&dir);
 
         Ok(Self {
             dir,
@@ -109,11 +112,80 @@ impl PluginHost {
             event_cache: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
             next_event_id: Arc::new(AtomicU64::new(1)),
+            enabled_overrides: Arc::new(std::sync::Mutex::new(enabled_overrides)),
+            config_schemas: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
     pub fn dir(&self) -> &PathBuf {
         &self.dir
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.dir
+            .parent()
+            .map(|parent| parent.join("plugins-state.json"))
+            .unwrap_or_else(|| self.dir.join("plugins-state.json"))
+    }
+
+    fn load_state(dir: &Path) -> HashMap<String, bool> {
+        let path = dir
+            .parent()
+            .map(|parent| parent.join("plugins-state.json"))
+            .unwrap_or_else(|| dir.join("plugins-state.json"));
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<HashMap<String, bool>>(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn persist_state(&self) -> bool {
+        let Ok(state) = self.enabled_overrides.lock() else {
+            return false;
+        };
+        std::fs::write(
+            self.state_path(),
+            serde_json::to_string_pretty(&*state).unwrap_or_else(|_| "{}".to_string()),
+        )
+        .is_ok()
+    }
+
+    pub async fn set_enabled(&self, id: &str, enabled: bool) -> laravel::Result<()> {
+        if let Ok(mut state) = self.enabled_overrides.lock() {
+            state.insert(id.to_string(), enabled);
+        }
+        self.persist_state();
+
+        if enabled {
+            self.start(id).await?;
+        } else {
+            self.stop(id).await?;
+        }
+
+        Ok(())
+    }
+
+    pub fn config_path(&self, id: &str) -> PathBuf {
+        self.dir.join(id).join("config.json")
+    }
+
+    pub fn load_config(&self, id: &str) -> serde_json::Value {
+        std::fs::read_to_string(self.config_path(id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    pub fn save_config(&self, id: &str, value: &serde_json::Value) -> std::io::Result<()> {
+        let path = self.config_path(id);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(value).unwrap_or_default())
+    }
+
+    pub async fn config_schema(&self, id: &str) -> Option<serde_json::Value> {
+        self.config_schemas.lock().await.get(id).cloned()
     }
 
     pub async fn take_events(&self) -> Option<mpsc::Receiver<PluginEvent>> {
@@ -145,7 +217,14 @@ impl PluginHost {
                 .ok()
                 .and_then(|text| toml::from_str::<PluginManifest>(&text).ok())
             {
-                Some(manifest) => manifests.push(manifest),
+                Some(mut manifest) => {
+                    if let Ok(state) = self.enabled_overrides.lock()
+                        && let Some(enabled) = state.get(&manifest.id)
+                    {
+                        manifest.enabled = *enabled;
+                    }
+                    manifests.push(manifest);
+                }
                 None => tracing::warn!(path = %manifest_path.display(), "invalid plugin.toml"),
             }
         }
@@ -260,6 +339,7 @@ impl PluginHost {
         let actions_tx = self.actions_tx.clone();
         let pending = self.pending.clone();
         let event_cache = self.event_cache.clone();
+        let config_schemas = self.config_schemas.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -268,6 +348,10 @@ impl PluginHost {
                 };
 
                 if let Some(schema) = value.get("config_schema").cloned() {
+                    config_schemas
+                        .lock()
+                        .await
+                        .insert(plugin_id.clone(), schema.clone());
                     log.info(&plugin_id, &format!("config schema: {schema}"))
                         .await;
                     continue;

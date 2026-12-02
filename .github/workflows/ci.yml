@@ -28,6 +28,12 @@ jobs:
 
             - uses: Swatinem/rust-cache@v2
 
+            - name: Prepare test environment
+              run: |
+                  cp .env.example .env
+                  sed -i 's|^APP_KEY=.*|APP_KEY=0123456789abcdef0123456789abcdef|' .env
+                  mkdir -p data
+
             - name: Check formatting
               run: cargo fmt --check
 

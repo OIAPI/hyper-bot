@@ -1,8 +1,9 @@
-//! 插件 worker：独立进程，加载原生 .so 插件并执行钩子。
+//! 插件 worker：独立进程，加载原生 .so 插件并执行钩子/命令。
 //! 主程序只与 worker 通信；重载插件 = 重启本进程，主程序不重启。
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io::{BufRead, Write};
+use std::time::{Duration, Instant};
 
 use hyper_plugin_sdk::{ABI_VERSION, HostApi, HookCallback};
 use serde_json::{Value, json};
@@ -14,14 +15,18 @@ struct Hook {
 }
 
 struct Command {
+    name: String,
+    options: Value,
     callback: HookCallback,
     user: *mut c_void,
+    last_run: Option<Instant>,
 }
 
 #[derive(Default)]
 struct Registry {
     hooks: Vec<Hook>,
     commands: Vec<Command>,
+    config_schema: Option<Value>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -48,6 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             log: host_log,
             register_hook: host_register_hook,
             register_command: host_register_command,
+            register_config: host_register_config,
+            emit_action: host_emit_action,
         };
 
         let plugin_ctx = init(&host);
@@ -73,15 +80,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let event_id = params.get("event_id").cloned().unwrap_or(Value::Null);
                     let session = params.get("session").cloned().unwrap_or(params.clone());
                     let payload = serde_json::to_string(&session)?;
+
+                    if run_commands(&mut registry.commands, &session, &payload, &event_id) {
+                        continue;
+                    }
+
                     dispatch(&registry.hooks, &payload, &event_id);
                 }
                 Some("command") => {
                     let params = value.get("params").cloned().unwrap_or(Value::Null);
                     let event_id = params.get("event_id").cloned().unwrap_or(Value::Null);
                     let payload = serde_json::to_string(&params)?;
-                    for command in &registry.commands {
+                    for command in &mut registry.commands {
                         if let Some(action) = call_hook(command.callback, command.user, &payload) {
                             emit_action(&action, &event_id);
+                            command.last_run = Some(Instant::now());
                         }
                     }
                 }
@@ -95,6 +108,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+fn run_commands(
+    commands: &mut [Command],
+    session: &Value,
+    payload: &str,
+    event_id: &Value,
+) -> bool {
+    let content = session
+        .get("content")
+        .and_then(|content| content.as_str())
+        .unwrap_or("");
+
+    for command in commands {
+        let Some(arguments) = match_command(content, &command.name) else {
+            continue;
+        };
+
+        let cooldown = command
+            .options
+            .get("cooldown_ms")
+            .and_then(|cooldown| cooldown.as_u64())
+            .unwrap_or(0);
+        if cooldown > 0
+            && let Some(last_run) = command.last_run
+            && last_run.elapsed() < Duration::from_millis(cooldown)
+        {
+            continue;
+        }
+
+        let mut command_session = session.clone();
+        if let Some(object) = command_session.as_object_mut() {
+            object.insert("content".to_string(), Value::String(arguments));
+        }
+        let command_payload = serde_json::to_string(&command_session).unwrap_or_default();
+
+        if let Some(action) = call_hook(command.callback, command.user, &command_payload) {
+            emit_action(&action, event_id);
+            command.last_run = Some(Instant::now());
+            return true;
+        }
+
+        // 命令不处理时继续尝试其它命令 / 钩子
+        let _ = payload;
+    }
+
+    false
+}
+
+fn match_command(content: &str, name: &str) -> Option<String> {
+    let text = content.trim().trim_start_matches('/').trim();
+
+    if text == name {
+        return Some(String::new());
+    }
+
+    let rest = text.strip_prefix(name)?;
+    if let Some(arguments) = rest.strip_prefix(' ') {
+        return Some(arguments.trim().to_string());
+    }
+
+    None
 }
 
 fn dispatch(hooks: &[Hook], payload: &str, event_id: &Value) {
@@ -175,12 +250,46 @@ extern "C" fn host_register_hook(
 
 extern "C" fn host_register_command(
     ctx: *mut c_void,
-    _name: *const c_char,
+    name: *const c_char,
     _description: *const c_char,
+    options: *const c_char,
     callback: HookCallback,
     user: *mut c_void,
 ) -> u64 {
     let registry = unsafe { &mut *(ctx as *mut Registry) };
-    registry.commands.push(Command { callback, user });
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().to_string();
+    let options: Value = unsafe { CStr::from_ptr(options) }
+        .to_str()
+        .ok()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or(json!({}));
+
+    registry.commands.push(Command {
+        name,
+        options,
+        callback,
+        user,
+        last_run: None,
+    });
     registry.commands.len() as u64
+}
+
+extern "C" fn host_register_config(ctx: *mut c_void, schema: *const c_char) {
+    let registry = unsafe { &mut *(ctx as *mut Registry) };
+    let schema = unsafe { CStr::from_ptr(schema) }
+        .to_str()
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+
+    if let Some(schema) = schema {
+        registry.config_schema = Some(schema.clone());
+        let _ = writeln!(std::io::stdout(), "{}", json!({"config_schema": schema}));
+        let _ = std::io::stdout().flush();
+    }
+}
+
+extern "C" fn host_emit_action(ctx: *mut c_void, action: *const c_char) {
+    let _ = ctx;
+    let action = unsafe { CStr::from_ptr(action) }.to_string_lossy().to_string();
+    emit_action(&action, &Value::Null);
 }

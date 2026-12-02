@@ -1,6 +1,31 @@
 use hyper_plugin_sdk::{Hyper, export_plugin};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Config {
+    #[serde(default = "default_greeting")]
+    greeting: String,
+}
+
+fn default_greeting() -> String {
+    "你好".to_string()
+}
 
 fn apply(hyper: &mut Hyper) {
+    hyper.config_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "greeting": {
+                "type": "string",
+                "default": "你好",
+                "description": "打招呼用的话"
+            }
+        }
+    }));
+
+    let config: Config = hyper.config().unwrap_or(Config {
+        greeting: default_greeting(),
+    });
     let storage = hyper.storage();
 
     hyper.on_message(move |session| {
@@ -23,12 +48,24 @@ fn apply(hyper: &mut Hyper) {
         None
     });
 
-    hyper.command("hello", "打个招呼", |session| {
-        Some(format!(
-            r#"{{"type":"reply","content":"你好，{}"}}"#,
-            session.user_name()
-        ))
-    });
+    let greeting = config.greeting.clone();
+    hyper.command_with(
+        "hello",
+        "打个招呼",
+        serde_json::json!({"cooldown_ms": 3000}),
+        move |session| {
+            let name = session.stripped_content();
+            let name = if name.is_empty() {
+                session.user_name().to_string()
+            } else {
+                name.to_string()
+            };
+            Some(format!(
+                r#"{{"type":"reply","content":"{}，{}"}}"#,
+                greeting, name
+            ))
+        },
+    );
 }
 
 export_plugin!(apply);

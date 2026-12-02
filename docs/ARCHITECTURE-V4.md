@@ -111,9 +111,14 @@ export_plugin!(apply);
 ```
 
 - 返回 `Some(action)` = 消费该事件；返回 `None` = 交给后续插件（等价于 `next()`）；
-- 钩子：`on_message` / `on_event` / `on_notice` / `on_request` / `command`；
+- 钩子：`on_message` / `on_event` / `on_notice` / `on_request` / `command` / `command_with`；
 - 能力：`hyper.log`、`hyper.storage()`（插件目录下 data/ 的 JSON 文件）、
-  `hyper.http_get`、`hyper.http_post_json`；
+  `hyper.http_get`、`hyper.http_post_json`、`hyper.interval`、`hyper.config::<T>()`、
+  `hyper.config_schema(json!({...}))`；
+- 命令选项：`cooldown_ms` 已生效；`permission` / 参数 schema 后续接入；
+- 插件配置：`runtime/plugins/<id>/config.json` 会以 `HYPER_PLUGIN_CONFIG` 传给 worker；
+- Satori 事件在主程序侧转换为扁平 Session（platform/self_id/channel_id/guild_id/
+  user_id/user_name/message_id/content/is_direct）。
 
 - 编译为 `cdylib`（`libhello_plugin.so`），清单 `entry = ["libhello_plugin.so"]`；
 - 主程序不直接 dlopen：由 `hyper-plugin-worker` 独立进程加载 `.so`、注册钩子、执行回调；

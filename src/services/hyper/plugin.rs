@@ -232,6 +232,10 @@ impl PluginHost {
         };
 
         let mut command = Command::new(&program);
+        let config_path = directory.join("config.json");
+        if let Ok(config) = std::fs::read_to_string(&config_path) {
+            command.env("HYPER_PLUGIN_CONFIG", config);
+        }
         command
             .args(&args)
             .current_dir(&directory)
@@ -262,6 +266,12 @@ impl PluginHost {
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
                     continue;
                 };
+
+                if let Some(schema) = value.get("config_schema").cloned() {
+                    log.info(&plugin_id, &format!("config schema: {schema}"))
+                        .await;
+                    continue;
+                }
 
                 if let Some(action) = value.get("action").cloned() {
                     let event_id = value.get("event_id").and_then(|id| id.as_u64());

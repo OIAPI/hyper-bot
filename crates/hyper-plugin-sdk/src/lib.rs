@@ -28,9 +28,12 @@ pub struct HostApi {
         *mut c_void,
         *const c_char,
         *const c_char,
+        *const c_char,
         HookCallback,
         *mut c_void,
     ) -> u64,
+    pub register_config: extern "C" fn(*mut c_void, *const c_char),
+    pub emit_action: extern "C" fn(*mut c_void, *const c_char),
 }
 
 #[derive(Debug, Default, Clone, serde::Deserialize)]
@@ -81,6 +84,7 @@ impl Session {
 
 /// 插件上下文。钩子返回 Some(action) 表示消费这条事件；
 /// 返回 None 表示交给后续插件（等价于 LuckyLilliaBot 的 next()）。
+#[derive(Clone)]
 pub struct Hyper {
     host: HostApi,
 }
@@ -133,6 +137,24 @@ impl Hyper {
         self.register_hook("bot/request", handler);
     }
 
+    /// 声明配置 schema（JSON Schema 子集），供 WebUI 生成表单。
+    pub fn config_schema(&self, schema: serde_json::Value) {
+        let text = CString::new(schema.to_string()).unwrap_or_default();
+        (self.host.register_config)(self.host.host_ctx, text.as_ptr());
+    }
+
+    /// 读取宿主传入的插件配置（HYPER_PLUGIN_CONFIG）。
+    pub fn config<T: serde::de::DeserializeOwned>(&self) -> Option<T> {
+        let text = std::env::var("HYPER_PLUGIN_CONFIG").ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// 主动发送动作（定时器等后台逻辑使用）。
+    pub fn emit(&self, action: serde_json::Value) {
+        let text = CString::new(action.to_string()).unwrap_or_default();
+        (self.host.emit_action)(self.host.host_ctx, text.as_ptr());
+    }
+
     pub fn register_hook<F>(&mut self, hook: &str, handler: F)
     where
         F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
@@ -152,16 +174,45 @@ impl Hyper {
     where
         F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
     {
+        self.command_with(name, description, serde_json::json!({}), handler);
+    }
+
+    /// 带选项的命令：cooldown_ms / permission / pattern。
+    pub fn command_with<F>(
+        &mut self,
+        name: &str,
+        description: &str,
+        options: serde_json::Value,
+        handler: F,
+    ) where
+        F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
+    {
         let name = CString::new(name).unwrap_or_default();
         let description = CString::new(description).unwrap_or_default();
+        let options = CString::new(options.to_string()).unwrap_or_default();
         let user = Box::into_raw(Box::new(handler)) as *mut c_void;
         (self.host.register_command)(
             self.host.host_ctx,
             name.as_ptr(),
             description.as_ptr(),
+            options.as_ptr(),
             trampoline::<F>,
             user,
         );
+    }
+
+    /// 简单定时器：在插件进程内起线程，到点调用回调。
+    pub fn interval<F>(&self, millis: u64, handler: F)
+    where
+        F: Fn() + Send + 'static,
+    {
+        let millis = millis.max(10);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(millis));
+                handler();
+            }
+        });
     }
 
     // ---------------- 文件存储 ----------------

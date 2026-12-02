@@ -112,7 +112,8 @@ impl BotRuntime {
                         .unwrap_or("unknown");
                     log.debug("runtime", &format!("event from {}: {kind}", event.plugin_id))
                         .await;
-                    plugins.broadcast_event(&event.plugin_id, event.event).await;
+                    let session = Self::satori_session(&event.event);
+                    plugins.broadcast_event(&event.plugin_id, session).await;
                 }
             });
         }
@@ -120,6 +121,59 @@ impl BotRuntime {
         self.log.info("runtime", "bot runtime started").await;
 
         Ok(())
+    }
+
+    /// Satori 事件 -> 插件 Session（扁平字段）。
+    fn satori_session(event: &serde_json::Value) -> serde_json::Value {
+        let login = event.get("login");
+        let channel = event.get("channel");
+        let user = event.get("user");
+        let message = event.get("message");
+
+        serde_json::json!({
+            "platform": login
+                .and_then(|login| login.get("platform"))
+                .and_then(|platform| platform.as_str())
+                .unwrap_or(""),
+            "self_id": login
+                .and_then(|login| login.get("user"))
+                .and_then(|user| user.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or(""),
+            "channel_id": channel
+                .and_then(|channel| channel.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or(""),
+            "guild_id": event
+                .get("guild")
+                .and_then(|guild| guild.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or(""),
+            "user_id": user
+                .and_then(|user| user.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or(""),
+            "user_name": user
+                .and_then(|user| user.get("name"))
+                .and_then(|name| name.as_str())
+                .unwrap_or(""),
+            "message_id": message
+                .and_then(|message| message.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or(""),
+            "content": message
+                .and_then(|message| message.get("content"))
+                .and_then(|content| content.as_str())
+                .unwrap_or(""),
+            "is_direct": channel
+                .and_then(|channel| channel.get("type"))
+                .and_then(|kind| kind.as_i64())
+                .unwrap_or(0) == 1,
+            "event_type": event
+                .get("type")
+                .and_then(|kind| kind.as_str())
+                .unwrap_or(""),
+        })
     }
 
     pub async fn emit_synthetic_message(&self, channel_id: &str, user_id: &str, content: &str) {

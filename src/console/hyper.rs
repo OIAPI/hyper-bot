@@ -302,6 +302,24 @@ pub async fn doctor(console: &mut Console) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Send a message through the running protocol plugin.
+#[command("message:send")]
+pub async fn message_send(
+    channel: String,
+    content: String,
+    runtime: Inject<BotRuntime>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    runtime.start().await?;
+
+    match runtime.send_message(&channel, &content).await {
+        Ok(result) => console.success(format!("已发送：{result}")),
+        Err(error) => console.error(format!("发送失败：{error}")),
+    }
+
+    Ok(())
+}
+
 /// Run the bot runtime in the foreground (plugins + protocol client).
 #[command("bot:run")]
 pub async fn bot_run(

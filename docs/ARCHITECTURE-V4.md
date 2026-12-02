@@ -31,9 +31,10 @@ hyper-bot/
 │   ├── console/hyper.rs         # CLI：plugin:* / update:* / logs:tail / doctor / bot:run
 │   ├── services/hyper/
 │   │   ├── log.rs               # JSONL 结构化日志
-│   │   ├── plugin.rs            # 插件清单 + 子进程监督 + JSON-RPC
-│   │   ├── satori.rs            # Satori v1 客户端（WS 事件 + HTTP API）
+│   │   ├── plugin.rs            # 插件清单 + 子进程监督 + JSON-RPC + 协议路由
 │   │   └── runtime.rs           # 事件分发到所有插件
+│   └── bin/
+│       └── satori-plugin.rs     # Satori 协议插件（子进程）
 │   ├── http/                    # WebUI/API 处理器
 │   └── routes/                  # web / api / channels
 ├── database/migrations/         # hyper_kv / hyper_zset / hyper_logs / hyper_plugins
@@ -94,7 +95,17 @@ hooks = ["message", "notice"]   # 主程序分发的钩子
 
 ---
 
-## 4. 协议：Satori 默认
+## 4. 协议：Satori 默认（协议插件）
+
+协议也是插件：主程序不包含任何 Satori 代码。`kind = "protocol"` 的插件负责连接 SDK；
+它通过 JSON-RPC 把事件上报给主程序，主程序只做转发：
+
+- 协议插件 → 主程序：`{"method":"event","params":<Satori 事件>}`
+- 主程序 → 协议插件：`{"method":"send","params":{"channel_id":"...","content":"<message>..."}}`
+- 主程序 → 其它插件：`{"method":"event","params":<Satori 事件>}`
+- 协议插件不会收到自己的事件（避免回环）
+
+Satori 协议细节：
 
 - 事件：`ws(s)://<endpoint>/v1/events`
   - 连接后 10s 内发 `IDENTIFY(op=3, body={token, sn})`
@@ -159,8 +170,8 @@ hyper                    # 默认：HTTP 服务 + WebUI + 机器人
 
 ## 8. 分阶段
 
-- **Phase 1（已完成骨架）**：Rust 核心、配置、迁移、JSONL 日志、插件监督 + JSON-RPC、Satori WS/API 客户端、CLI（plugin/update/logs/doctor）。
-- **Phase 2**：插件能力层（message.send、storage、http、schedule、config、ui）、PHP 插件宿主（让现有 6 个插件可迁移）、更新替换与重启策略、账号/权限。
+- **Phase 1（已完成）**：Rust 核心、配置、迁移、JSONL 日志、插件监督 + JSON-RPC、Satori 协议插件（WS 事件 + message.create）、CLI（plugin/update/logs/doctor/message:send）。
+- **Phase 2（进行中）**：插件能力层（storage、http、schedule、config、ui、消息发送）、事件钩子与账号作用域、更新替换/回滚、PHP 插件宿主（可选）。
 - **Phase 3**：Vue 3 + Vite 前端重写、WebUI API、日志/插件/协议页面、Inertia 接入。
 - **Phase 4**：内置插件迁移（Bottle/Draw/Fq/Idea/Msg/Reply → 新钩子），发布流程。
 

@@ -15,10 +15,11 @@ mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "net", "sync", "time", "rt-multi-thread"] }
+tokio = { version = "1", features = ["fs", "io-util", "io-std", "macros", "process", "net", "sync", "time", "rt-multi-thread"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 toml = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tracing = "0.1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.

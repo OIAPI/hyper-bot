@@ -1,0 +1,10 @@
+id = "satori"
+name = "Satori Protocol"
+version = "0.1.0"
+description = "Satori v1 协议插件：WebSocket 事件 + HTTP API"
+kind = "protocol"
+protocol = "satori"
+entry = ["bash", "run.sh"]
+enabled = false
+auto_start = false
+hooks = []

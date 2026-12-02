@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::log::HyperLog;
 
@@ -18,6 +19,11 @@ pub struct PluginManifest {
     pub version: String,
     #[serde(default)]
     pub description: String,
+    /// extension = 业务插件；protocol = 协议插件（如 satori）
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub protocol: Option<String>,
     pub entry: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -31,11 +37,22 @@ fn default_true() -> bool {
     true
 }
 
+fn default_kind() -> String {
+    "extension".to_string()
+}
+
+#[derive(Clone, Debug)]
+pub struct PluginEvent {
+    pub plugin_id: String,
+    pub event: serde_json::Value,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct PluginStatus {
     pub id: String,
     pub name: String,
     pub version: String,
+    pub kind: String,
     pub path: String,
     pub enabled: bool,
     pub running: bool,
@@ -45,6 +62,7 @@ pub struct PluginStatus {
 }
 
 struct RunningPlugin {
+    manifest: PluginManifest,
     child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
     started_at: u64,
@@ -55,24 +73,35 @@ pub struct PluginHost {
     dir: PathBuf,
     log: HyperLog,
     running: Arc<Mutex<HashMap<String, RunningPlugin>>>,
-    pending: Arc<Mutex<Vec<serde_json::Value>>>,
+    events_tx: mpsc::Sender<PluginEvent>,
+    events_rx: Arc<Mutex<Option<mpsc::Receiver<PluginEvent>>>>,
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<serde_json::Value>>>>,
+    next_id: Arc<AtomicU64>,
 }
 
 impl PluginHost {
     pub async fn new(dir: impl AsRef<Path>, log: HyperLog) -> laravel::Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         tokio::fs::create_dir_all(&dir).await?;
+        let (events_tx, events_rx) = mpsc::channel(1024);
 
         Ok(Self {
             dir,
             log,
             running: Arc::new(Mutex::new(HashMap::new())),
-            pending: Arc::new(Mutex::new(Vec::new())),
+            events_tx,
+            events_rx: Arc::new(Mutex::new(Some(events_rx))),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            next_id: Arc::new(AtomicU64::new(1)),
         })
     }
 
     pub fn dir(&self) -> &PathBuf {
         &self.dir
+    }
+
+    pub async fn take_events(&self) -> Option<mpsc::Receiver<PluginEvent>> {
+        self.events_rx.lock().await.take()
     }
 
     pub fn load_manifests(&self) -> Vec<PluginManifest> {
@@ -116,6 +145,7 @@ impl PluginHost {
                     id: manifest.id.clone(),
                     name: manifest.name.clone(),
                     version: manifest.version.clone(),
+                    kind: manifest.kind.clone(),
                     path: self.dir.join(&manifest.id).display().to_string(),
                     enabled: manifest.enabled,
                     running: state.is_some(),
@@ -190,6 +220,8 @@ impl PluginHost {
 
         let log = self.log.clone();
         let plugin_id = id.to_string();
+        let events_tx = self.events_tx.clone();
+        let pending = self.pending.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -197,11 +229,26 @@ impl PluginHost {
                     continue;
                 };
 
-                if value.get("method").is_none() {
+                if let Some(response_id) = value.get("id").and_then(|id| id.as_u64())
+                    && let Some(payload) = value.get("result").cloned().or_else(|| value.get("error").cloned())
+                {
+                    let waiter = pending.lock().await.remove(&response_id);
+                    if let Some(waiter) = waiter {
+                        let _ = waiter.send(payload);
+                    }
                     continue;
                 }
 
                 match value.get("method").and_then(|method| method.as_str()).unwrap_or("") {
+                    "event" => {
+                        let event = value.get("params").cloned().unwrap_or_default();
+                        let _ = events_tx
+                            .send(PluginEvent {
+                                plugin_id: plugin_id.clone(),
+                                event,
+                            })
+                            .await;
+                    }
                     "log" => {
                         let params = value.get("params").cloned().unwrap_or_default();
                         let level = params
@@ -219,7 +266,12 @@ impl PluginHost {
                     "ready" => {
                         log.info(&plugin_id, "plugin ready").await;
                     }
-                    _ => {}
+                    other => {
+                        if !other.is_empty() {
+                            log.debug(&plugin_id, &format!("unhandled plugin method: {other}"))
+                                .await;
+                        }
+                    }
                 }
             }
         });
@@ -241,6 +293,7 @@ impl PluginHost {
             "method": "initialize",
             "params": {
                 "id": id,
+                "kind": manifest.kind,
                 "core": format!("hyper-bot/{}", env!("CARGO_PKG_VERSION")),
                 "protocol": "satori",
             }
@@ -253,6 +306,7 @@ impl PluginHost {
         running.insert(
             id.to_string(),
             RunningPlugin {
+                manifest,
                 child,
                 stdin,
                 started_at,
@@ -306,7 +360,8 @@ impl PluginHost {
         }
     }
 
-    pub async fn broadcast_event(&self, event: serde_json::Value) {
+    /// 把协议插件上报的事件转发给所有非协议插件。
+    pub async fn broadcast_event(&self, origin: &str, event: serde_json::Value) {
         let payload = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "event",
@@ -316,16 +371,91 @@ impl PluginHost {
 
         let running = self.running.lock().await;
         for (id, plugin) in running.iter() {
+            if id == origin || plugin.manifest.kind == "protocol" {
+                continue;
+            }
+
             let mut stdin = plugin.stdin.lock().await;
-            let guard = &mut *stdin;
-            if let Err(error) = guard.write_all(line.as_bytes()).await {
+            if let Err(error) = stdin.write_all(line.as_bytes()).await {
                 tracing::warn!(plugin = %id, error = %error, "plugin event write failed");
             }
         }
     }
 
-    pub async fn take_pending(&self) -> Vec<serde_json::Value> {
-        std::mem::take(&mut *self.pending.lock().await)
+    /// 向协议插件发送请求（如消息发送）。
+    pub async fn send_to_protocol(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> laravel::Result<serde_json::Value> {
+        let protocol_id = {
+            let running = self.running.lock().await;
+            running
+                .iter()
+                .find(|(_, plugin)| plugin.manifest.kind == "protocol")
+                .map(|(id, _)| id.clone())
+        };
+
+        let Some(protocol_id) = protocol_id else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no protocol plugin is running",
+            )
+            .into());
+        };
+
+        self.send_request(&protocol_id, method, params).await
+    }
+
+    pub async fn send_request(
+        &self,
+        id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> laravel::Result<serde_json::Value> {
+        let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (sender, receiver) = oneshot::channel();
+        self.pending.lock().await.insert(request_id, sender);
+
+        let payload = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": method,
+            "params": params,
+        });
+
+        {
+            let running = self.running.lock().await;
+            let Some(plugin) = running.get(id) else {
+                self.pending.lock().await.remove(&request_id);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("plugin {id} is not running"),
+                )
+                .into());
+            };
+            let mut stdin = plugin.stdin.lock().await;
+            stdin
+                .write_all(format!("{payload}\n").as_bytes())
+                .await?;
+        }
+
+        match tokio::time::timeout(Duration::from_secs(15), receiver).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(_)) => Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "plugin response channel closed",
+            )
+            .into()),
+            Err(_) => {
+                self.pending.lock().await.remove(&request_id);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("plugin {id} did not respond to {method}"),
+                )
+                .into())
+            }
+        }
     }
 
     pub async fn stop_all(&self) {

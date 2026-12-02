@@ -11,7 +11,6 @@ use crate::routes;
 use crate::services::hyper::log::HyperLog;
 use crate::services::hyper::plugin::PluginHost;
 use crate::services::hyper::runtime::BotRuntime;
-use crate::services::hyper::satori::SatoriClient;
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -33,15 +32,10 @@ pub fn configure() -> ApplicationBuilder {
             });
 
             services.singleton(async |app| {
-                let config = app.config().section::<Hyper>();
                 let log: Arc<HyperLog> = app.resolve::<HyperLog>().await?;
                 let plugins: Arc<PluginHost> = app.resolve::<PluginHost>().await?;
-                let satori = config
-                    .satori_endpoint
-                    .clone()
-                    .map(|endpoint| SatoriClient::new(endpoint, config.satori_token.clone(), (*log).clone()));
 
-                Ok(BotRuntime::new((*log).clone(), plugins, satori))
+                Ok(BotRuntime::new((*log).clone(), plugins))
             });
         })
         .with_routing(|routing, _| {

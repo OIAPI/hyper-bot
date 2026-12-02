@@ -1,0 +1,9 @@
+id = "draw"
+name = "抽奖 / 抽签"
+version = "0.1.0"
+description = "每日抽奖、超级抽奖、抽罚、抽签运势"
+kind = "extension"
+entry = ["libdraw_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

@@ -315,7 +315,7 @@ pub async fn event_emit(
     runtime
         .emit_synthetic_message(&channel, &user, &content)
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(2000)).await;
     console.success(format!("已发送事件：{content}"));
 
     Ok(())

@@ -45,13 +45,9 @@ fn report(hyper: &Hyper, config: &Config) -> String {
         return action_text("未配置 report_key（data/plugins/msg/config.json）");
     }
 
-    match hyper.http_get_with_headers(
-        &config.report_url,
-        &[("x-api-key", config.report_key.as_str())],
-    ) {
+    match hyper.http_get_with_headers(&config.report_url, &[("x-api-key", config.report_key.as_str())]) {
         Ok(body) => {
-            let value: serde_json::Value =
-                serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+            let value: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
             let message = value
                 .get("data")
                 .and_then(|data| data.get("message"))
@@ -80,10 +76,7 @@ fn mirror(hyper: &Hyper, url: &str, right: bool) -> String {
 }
 
 fn rotate(hyper: &Hyper, url: &str) -> String {
-    match hyper.http_post_json_bytes(
-        "http://oiapi.net/api/FaceRotate",
-        json!({"url": url, "type": "image"}),
-    ) {
+    match hyper.http_post_json_bytes("http://oiapi.net/api/FaceRotate", json!({"url": url, "type": "image"})) {
         Ok(bytes) => {
             let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             action_image(&format!("data:image/png;base64,{encoded}"))
@@ -144,6 +137,10 @@ fn handle(hyper: &Hyper, config: &Config, session: &Session) -> Option<String> {
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help(
+        "Msg 杂项（msg）\n触发词：报表 / 宝宝 / 宝贝；奶龙 / 龙图 / 柴郡；访问 <url>；镜像；滚。\n需要图片的命令请随消息带图。",
+    );
+
     hyper.config_schema(json!({
         "type": "object",
         "properties": {

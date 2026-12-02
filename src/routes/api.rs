@@ -11,6 +11,7 @@ pub fn routes(route: &mut Router) {
     route.post("/plugins/{id}/disable", api_plugins::disable);
     route.post("/plugins/{id}/reload", api_plugins::reload);
     route.get("/plugins/{id}/config", api_plugins::config);
+    route.get("/plugins/{id}/help", api_plugins::help);
     route.put("/plugins/{id}/config", api_plugins::save_config);
 
     route.fallback(async || laravel::abort(404));

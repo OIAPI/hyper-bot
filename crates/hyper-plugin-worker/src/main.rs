@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
-use hyper_plugin_sdk::{ABI_VERSION, HostApi, HookCallback};
+use hyper_plugin_sdk::{ABI_VERSION, HookCallback, HostApi};
 use serde_json::{Value, json};
 
 struct Hook {
@@ -43,8 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let init: libloading::Symbol<extern "C" fn(*const HostApi) -> *mut c_void> =
             library.get(b"hyper_plugin_init")?;
-        let shutdown: libloading::Symbol<extern "C" fn(*mut c_void)> =
-            library.get(b"hyper_plugin_shutdown")?;
+        let shutdown: libloading::Symbol<extern "C" fn(*mut c_void)> = library.get(b"hyper_plugin_shutdown")?;
 
         let mut registry = Registry::default();
         let host = HostApi {
@@ -55,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             register_command: host_register_command,
             register_config: host_register_config,
             emit_action: host_emit_action,
+            register_help: host_register_help,
         };
 
         let plugin_ctx = init(&host);
@@ -120,21 +120,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn run_commands(
-    commands: &mut [Command],
-    session: &Value,
-    payload: &str,
-    event_id: &Value,
-) -> bool {
+fn run_commands(commands: &mut [Command], session: &Value, payload: &str, event_id: &Value) -> bool {
     let content = session
         .get("command_text")
         .and_then(|content| content.as_str())
         .filter(|content| !content.is_empty())
-        .or_else(|| {
-            session
-                .get("plain_text")
-                .and_then(|content| content.as_str())
-        })
+        .or_else(|| session.get("plain_text").and_then(|content| content.as_str()))
         .or_else(|| session.get("content").and_then(|content| content.as_str()))
         .unwrap_or("");
 
@@ -144,10 +135,7 @@ fn run_commands(
         };
 
         if let Some(required) = command.options.get("permission").and_then(|value| value.as_str()) {
-            let role = session
-                .get("role")
-                .and_then(|role| role.as_str())
-                .unwrap_or("member");
+            let role = session.get("role").and_then(|role| role.as_str()).unwrap_or("member");
             if !role_allows(role, required) {
                 continue;
             }
@@ -234,11 +222,7 @@ static EMIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn emit_action(action: &str, event_id: &Value) {
     let action = serde_json::from_str::<Value>(action).unwrap_or(Value::String(action.to_string()));
     let _guard = EMIT_LOCK.lock();
-    let _ = writeln!(
-        std::io::stdout(),
-        "{}",
-        json!({"event_id": event_id, "action": action})
-    );
+    let _ = writeln!(std::io::stdout(), "{}", json!({"event_id": event_id, "action": action}));
     let _ = std::io::stdout().flush();
 }
 
@@ -248,12 +232,7 @@ fn call_hook(callback: HookCallback, user: *mut c_void, payload: &str) -> Option
 
     loop {
         let mut buffer = vec![0u8; capacity];
-        let written = callback(
-            user,
-            payload.as_ptr(),
-            buffer.as_mut_ptr() as *mut c_char,
-            capacity,
-        );
+        let written = callback(user, payload.as_ptr(), buffer.as_mut_ptr() as *mut c_char, capacity);
 
         if written == 0 {
             return None;
@@ -283,11 +262,7 @@ extern "C" fn host_register_hook(
 ) -> u64 {
     let registry = unsafe { &mut *(ctx as *mut Registry) };
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().to_string();
-    registry.hooks.push(Hook {
-        name,
-        callback,
-        user,
-    });
+    registry.hooks.push(Hook { name, callback, user });
     registry.hooks.len() as u64
 }
 
@@ -329,6 +304,11 @@ extern "C" fn host_register_config(ctx: *mut c_void, schema: *const c_char) {
         let _ = writeln!(std::io::stdout(), "{}", json!({"config_schema": schema}));
         let _ = std::io::stdout().flush();
     }
+}
+
+extern "C" fn host_register_help(_ctx: *mut c_void, text: *const c_char) {
+    let text = unsafe { CStr::from_ptr(text) }.to_string_lossy().to_string();
+    let _ = std::fs::write("help.txt", text);
 }
 
 extern "C" fn host_emit_action(ctx: *mut c_void, action: *const c_char) {

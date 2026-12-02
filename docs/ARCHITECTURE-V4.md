@@ -136,6 +136,7 @@ Satori、OneBot v11、Milky 都以协议插件形式内置：
 | satori | satori | 关闭 | endpoint / token / platform |
 | onebot | onebot | 关闭 | ws_url / http_url / token |
 | milky | milky | 关闭 | ws_url / http_url / token |
+| qqbot | qqbot | 关闭 | app_id / secret / mode / webhook_port |
 
 - 首次启动会把 manifest/run.sh/config.json 写入 data/plugins/<id>/，已存在则不覆盖；
 - 开启方式：WebUI 插件页「启用」，或 cargo run -- plugin:enable satori|onebot|milky；

@@ -60,10 +60,7 @@ pub fn configure() -> ApplicationBuilder {
             }
 
             let args: Vec<String> = std::env::args().collect();
-            let should_start = args.len() <= 1
-                || args
-                    .iter()
-                    .any(|arg| arg == "serve" || arg == "bot:run");
+            let should_start = args.len() <= 1 || args.iter().any(|arg| arg == "serve" || arg == "bot:run");
 
             if should_start {
                 app.resolve::<BotRuntime>().await?.start().await?;

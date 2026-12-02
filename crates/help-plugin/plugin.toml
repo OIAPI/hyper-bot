@@ -1,0 +1,9 @@
+id = "help"
+name = "帮助"
+version = "0.1.0"
+description = "列出所有插件用法与触发词"
+kind = "extension"
+entry = ["libhelp_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

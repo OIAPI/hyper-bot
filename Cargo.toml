@@ -28,11 +28,20 @@ tracing = "0.1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [workspace]
-members = ["crates/hyper-plugin-sdk", "crates/hyper-plugin-worker", "crates/hello-plugin", "crates/reply-plugin", "crates/msg-plugin", "crates/bottle-plugin", "crates/draw-plugin", "crates/fq-plugin", "crates/idea-plugin"]
+members = ["crates/hyper-plugin-sdk", "crates/hyper-plugin-worker", "crates/hello-plugin", "crates/reply-plugin", "crates/msg-plugin", "crates/bottle-plugin", "crates/draw-plugin", "crates/fq-plugin", "crates/idea-plugin", "crates/help-plugin"]
 resolver = "2"
 
 [profile.dev]
-debug = "line-tables-only"
+debug = false
+strip = "symbols"
 
 [profile.dev.package."*"]
 debug = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+incremental = false

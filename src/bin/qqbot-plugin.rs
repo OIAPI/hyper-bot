@@ -69,10 +69,7 @@ fn load_config() -> Config {
             .get("webhook_port")
             .and_then(|value| value.as_u64())
             .unwrap_or(8080) as u16,
-        intents: value
-            .get("intents")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(1 << 25),
+        intents: value.get("intents").and_then(|value| value.as_u64()).unwrap_or(1 << 25),
         api_base: setting(&value, "api_base", "QQ_API_BASE", "https://api.bot.qq.com"),
     }
 }
@@ -508,11 +505,7 @@ struct WebhookState {
     emit_tx: tokio::sync::mpsc::Sender<Value>,
 }
 
-async fn webhook(
-    State(state): State<WebhookState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> impl IntoResponse {
+async fn webhook(State(state): State<WebhookState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     let Ok(value) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, "invalid json".to_string());
     };
@@ -544,11 +537,7 @@ async fn webhook(
     if value.get("op").and_then(|op| op.as_i64()) == Some(0) {
         let t = value.get("t").and_then(|t| t.as_str()).unwrap_or("");
         let d = value.get("d").cloned().unwrap_or_else(|| json!({}));
-        let event_id = value
-            .get("id")
-            .and_then(|id| id.as_str())
-            .unwrap_or("")
-            .to_string();
+        let event_id = value.get("id").and_then(|id| id.as_str()).unwrap_or("").to_string();
 
         if let Some(event) = map_event(&state.shared.config, t, &d, &event_id) {
             if let Some(channel) = event

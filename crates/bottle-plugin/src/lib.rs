@@ -130,18 +130,9 @@ fn call(hyper: &Hyper, api: &str, path: &str, body: Option<serde_json::Value>) -
 
 fn format_bottle(data: &serde_json::Value) -> String {
     let id = data.get("id").and_then(|value| value.as_i64()).unwrap_or(0);
-    let nickname = data
-        .get("nickname")
-        .and_then(|value| value.as_str())
-        .unwrap_or("");
-    let content = data
-        .get("content")
-        .and_then(|value| value.as_str())
-        .unwrap_or("");
-    let create_time = data
-        .get("create_time")
-        .and_then(|value| value.as_str())
-        .unwrap_or("");
+    let nickname = data.get("nickname").and_then(|value| value.as_str()).unwrap_or("");
+    let content = data.get("content").and_then(|value| value.as_str()).unwrap_or("");
+    let create_time = data.get("create_time").and_then(|value| value.as_str()).unwrap_or("");
 
     let mut lines = vec![
         "═══════════════".to_string(),
@@ -155,18 +146,9 @@ fn format_bottle(data: &serde_json::Value) -> String {
     if let Some(replies) = data.get("replies").and_then(|value| value.as_array()) {
         lines.push(format!("💭 共有回复 ({} 条):", replies.len()));
         for reply in replies {
-            let nickname = reply
-                .get("nickname")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            let content = reply
-                .get("content")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            let create_time = reply
-                .get("create_time")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
+            let nickname = reply.get("nickname").and_then(|value| value.as_str()).unwrap_or("");
+            let content = reply.get("content").and_then(|value| value.as_str()).unwrap_or("");
+            let create_time = reply.get("create_time").and_then(|value| value.as_str()).unwrap_or("");
             lines.push("───────────".to_string());
             lines.push(format!("👤 {nickname} 说："));
             lines.push(content.to_string());
@@ -217,23 +199,25 @@ fn handle(hyper: &Hyper, config: &Config, session: &Session) -> Option<String> {
         .map(|value| value.to_ascii_lowercase())
         .unwrap_or_default();
 
-    if positional == "random" || positional == "r" || positional == "rand"
+    if positional == "random"
+        || positional == "r"
+        || positional == "rand"
         || args.flags.contains_key("r")
         || args.flags.contains_key("random")
     {
         return Some(match call(hyper, &config.api_url, "/random", None) {
-            Ok(response) if response.code == 1 => {
-                match response.data.as_ref() {
-                    Some(data) => action_text(format_bottle(data)),
-                    None => action_text("接口没有返回瓶子"),
-                }
-            }
+            Ok(response) if response.code == 1 => match response.data.as_ref() {
+                Some(data) => action_text(format_bottle(data)),
+                None => action_text("接口没有返回瓶子"),
+            },
             Ok(response) => action_text(response.message),
             Err(error) => action_text(format!("请求失败：{error}")),
         });
     }
 
-    if positional == "info" || positional == "i" || positional == "f"
+    if positional == "info"
+        || positional == "i"
+        || positional == "f"
         || args.flags.contains_key("f")
         || args.flags.contains_key("info")
     {
@@ -267,24 +251,26 @@ fn handle(hyper: &Hyper, config: &Config, session: &Session) -> Option<String> {
         };
         let nickname = nickname(&args, session);
 
-        return Some(match call(
-            hyper,
-            &config.api_url,
-            "/send",
-            Some(json!({"nickname": nickname, "content": content})),
-        ) {
-            Ok(response) if response.code == 1 => {
-                let id = response
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.get("id"))
-                    .and_then(|id| id.as_i64())
-                    .unwrap_or(0);
-                action_text(format!("发送成功，请收好 id：{id}"))
-            }
-            Ok(response) => action_text(response.message),
-            Err(error) => action_text(format!("请求失败：{error}")),
-        });
+        return Some(
+            match call(
+                hyper,
+                &config.api_url,
+                "/send",
+                Some(json!({"nickname": nickname, "content": content})),
+            ) {
+                Ok(response) if response.code == 1 => {
+                    let id = response
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.get("id"))
+                        .and_then(|id| id.as_i64())
+                        .unwrap_or(0);
+                    action_text(format!("发送成功，请收好 id：{id}"))
+                }
+                Ok(response) => action_text(response.message),
+                Err(error) => action_text(format!("请求失败：{error}")),
+            },
+        );
     }
 
     if let Some(reply_id) = flag(&args, &["p", "reply"]) {
@@ -304,24 +290,28 @@ fn handle(hyper: &Hyper, config: &Config, session: &Session) -> Option<String> {
         };
         let nickname = nickname(&args, session);
 
-        return Some(match call(
-            hyper,
-            &config.api_url,
-            "/reply",
-            Some(json!({"id": id, "nickname": nickname, "content": content})),
-        ) {
-            Ok(response) if response.code == 1 => {
-                action_text(format!("回复发送成功，回复 id：{id}"))
-            }
-            Ok(response) => action_text(response.message),
-            Err(error) => action_text(format!("请求失败：{error}")),
-        });
+        return Some(
+            match call(
+                hyper,
+                &config.api_url,
+                "/reply",
+                Some(json!({"id": id, "nickname": nickname, "content": content})),
+            ) {
+                Ok(response) if response.code == 1 => action_text(format!("回复发送成功，回复 id：{id}")),
+                Ok(response) => action_text(response.message),
+                Err(error) => action_text(format!("请求失败：{error}")),
+            },
+        );
     }
 
     Some(action_text(help()))
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help(
+        "漂流瓶（bottle）\n用法：\n  bottle -r 随机捞一个\n  bottle -f 瓶子统计\n  bottle -g <id> 查看瓶子\n  bottle -s -c <内容> [-n 昵称] 丢瓶子\n  bottle -p <id> -c <内容> 回复瓶子",
+    );
+
     hyper.config_schema(json!({
         "type": "object",
         "properties": {
@@ -333,9 +323,7 @@ fn apply(hyper: &mut Hyper) {
         }
     }));
 
-    let config: Config = hyper.config().unwrap_or(Config {
-        api_url: default_api(),
-    });
+    let config: Config = hyper.config().unwrap_or(Config { api_url: default_api() });
     let hyper_handle = hyper.clone();
 
     hyper.command("bottle", "漂流瓶", move |session| {

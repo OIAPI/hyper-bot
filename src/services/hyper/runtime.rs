@@ -42,11 +42,8 @@ impl BotRuntime {
                         .get("type")
                         .and_then(|kind| kind.as_str())
                         .unwrap_or("unknown");
-                    log.info(
-                        "plugin",
-                        &format!("action from {}: {kind}", action.plugin_id),
-                    )
-                    .await;
+                    log.info("plugin", &format!("action from {}: {kind}", action.plugin_id))
+                        .await;
 
                     if kind != "reply" && kind != "send" {
                         continue;
@@ -80,8 +77,7 @@ impl BotRuntime {
                     let channel = channel.as_str();
 
                     if content.is_empty() || channel.is_empty() {
-                        log.warn("plugin", "action missing content or channel_id")
-                            .await;
+                        log.warn("plugin", "action missing content or channel_id").await;
                         continue;
                     }
 
@@ -235,11 +231,7 @@ impl BotRuntime {
             .await;
     }
 
-    pub async fn send_message(
-        &self,
-        channel_id: &str,
-        content: &str,
-    ) -> laravel::Result<serde_json::Value> {
+    pub async fn send_message(&self, channel_id: &str, content: &str) -> laravel::Result<serde_json::Value> {
         self.plugins
             .send_to_protocol(
                 "send",

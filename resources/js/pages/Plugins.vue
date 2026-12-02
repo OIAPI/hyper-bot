@@ -29,6 +29,7 @@ const rows = ref<Plugin[]>(props.plugins);
 const editingId = ref('');
 const schema = ref<Schema | null>(null);
 const config = ref<Record<string, unknown>>({});
+const helpText = ref('');
 const notice = ref('');
 
 async function refresh(): Promise<void> {
@@ -51,6 +52,13 @@ async function reload(plugin: Plugin): Promise<void> {
 async function openConfig(plugin: Plugin): Promise<void> {
     editingId.value = plugin.id;
     notice.value = '';
+    helpText.value = '';
+
+    const helpResponse = await fetch(`/api/plugins/${encodeURIComponent(plugin.id)}/help`);
+    if (helpResponse.ok) {
+        const helpData = (await helpResponse.json()) as { help: string | null };
+        helpText.value = helpData.help ?? '';
+    }
 
     const response = await fetch(`/api/plugins/${encodeURIComponent(plugin.id)}/config`);
     const data = (await response.json()) as { schema: Schema | null; config: Record<string, unknown> };
@@ -140,6 +148,8 @@ async function saveConfig(): Promise<void> {
                 <h2 class="text-lg font-semibold text-zinc-900">配置 {{ editingId }}</h2>
                 <button class="text-sm text-zinc-500 underline" @click="editingId = ''">关闭</button>
             </div>
+
+            <pre v-if="helpText" class="mt-4 whitespace-pre-wrap rounded-lg bg-zinc-50 p-4 text-xs leading-5 text-zinc-700">{{ helpText }}</pre>
 
             <div v-if="schema?.properties && Object.keys(schema.properties).length" class="mt-4 grid gap-4">
                 <label v-for="(field, key) in schema.properties" :key="key" class="grid gap-1">

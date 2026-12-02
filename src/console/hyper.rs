@@ -13,17 +13,11 @@ use crate::services::hyper::runtime::BotRuntime;
 
 /// List installed plugins and their runtime state.
 #[command("plugin:list")]
-pub async fn plugin_list(
-    plugins: Inject<PluginHost>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn plugin_list(plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
     let statuses = plugins.statuses().await;
 
     if statuses.is_empty() {
-        console.info(format!(
-            "没有已安装插件（目录：{}）",
-            plugins.dir().display()
-        ));
+        console.info(format!("没有已安装插件（目录：{}）", plugins.dir().display()));
         return Ok(());
     }
 
@@ -36,13 +30,14 @@ pub async fn plugin_list(
         console.line(format!(
             "{:<24} {:<10} {:<8} {:<8} {:<8} {}",
             status.id,
-            if status.version.is_empty() { "-" } else { &status.version },
+            if status.version.is_empty() {
+                "-"
+            } else {
+                &status.version
+            },
             status.enabled,
             status.running,
-            status
-                .pid
-                .map(|pid| pid.to_string())
-                .unwrap_or_else(|| "-".to_string()),
+            status.pid.map(|pid| pid.to_string()).unwrap_or_else(|| "-".to_string()),
             status.name
         ));
     }
@@ -75,16 +70,9 @@ pub async fn plugin_install(
         || source.ends_with(".git")
     {
         let target_text = target.display().to_string();
-        process::run([
-            "git",
-            "clone",
-            "--depth",
-            "1",
-            source.as_str(),
-            target_text.as_str(),
-        ])
-        .await?
-        .ensure_successful()?;
+        process::run(["git", "clone", "--depth", "1", source.as_str(), target_text.as_str()])
+            .await?
+            .ensure_successful()?;
     } else if Path::new(&source).is_dir() {
         copy_dir(Path::new(&source), &target)?;
     } else if source.ends_with(".zip") {
@@ -99,10 +87,7 @@ pub async fn plugin_install(
 
     let manifest_path = target.join("plugin.toml");
     if !manifest_path.is_file() {
-        console.error(format!(
-            "插件目录缺少 plugin.toml：{}",
-            manifest_path.display()
-        ));
+        console.error(format!("插件目录缺少 plugin.toml：{}", manifest_path.display()));
         return Ok(());
     }
 
@@ -129,13 +114,110 @@ pub async fn plugin_reload(
     Ok(())
 }
 
+/// Create a native plugin scaffold under crates/.
+#[command("plugin:new")]
+pub async fn plugin_new(id: String, console: &mut Console) -> laravel::Result<()> {
+    let id = id.trim().to_ascii_lowercase();
+    let valid = !id.is_empty()
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-');
+    if !valid {
+        console.error("插件 id 只能包含小写字母、数字和短横线");
+        return Ok(());
+    }
+
+    let crate_name = format!("{id}-plugin");
+    let directory = std::path::PathBuf::from("crates").join(&crate_name);
+    if directory.exists() {
+        console.error(format!("{} 已存在", directory.display()));
+        return Ok(());
+    }
+
+    let lib_name = crate_name.replace('-', "_");
+    let entry = format!("lib{lib_name}.so");
+
+    std::fs::create_dir_all(directory.join("src"))?;
+    std::fs::write(
+        directory.join("Cargo.toml"),
+        format!(
+            "[package]\nname = {crate_name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nhyper-plugin-sdk = {{ path = \"../hyper-plugin-sdk\" }}\nserde_json = \"1\"\n"
+        ),
+    )?;
+    std::fs::write(
+        directory.join("plugin.toml"),
+        format!(
+            "id = {id:?}\nname = \"新插件\"\nversion = \"0.1.0\"\ndescription = \"\"\nkind = \"extension\"\nentry = [{entry:?}]\nenabled = true\nauto_start = true\nhooks = [\"bot/message\"]\n"
+        ),
+    )?;
+    std::fs::write(
+        directory.join("src/lib.rs"),
+        r#"use hyper_plugin_sdk::{Hyper, export_plugin};
+use serde_json::json;
+
+fn apply(hyper: &mut Hyper) {
+    hyper.help("新插件（new-plugin）
+发送 ping 回复 pong。");
+
+    hyper.on_message(|session| {
+        if session.stripped_content() == "ping" {
+            return Some(json!({"type": "reply", "content": "pong"}).to_string());
+        }
+        None
+    });
+
+    hyper.command("hello", "打个招呼", |session| {
+        Some(
+            json!({"type": "reply", "content": format!("你好，{}", session.user_name())})
+                .to_string(),
+        )
+    });
+}
+
+export_plugin!(apply);
+"#,
+    )?;
+
+    let manifest = std::fs::read_to_string("Cargo.toml")?;
+    let member = format!("crates/{crate_name}");
+    if !manifest.contains(&member) {
+        let updated = manifest.replacen("members = [", &format!("members = [\"{member}\", "), 1);
+        std::fs::write("Cargo.toml", updated)?;
+    }
+
+    console.success(format!("已生成 {}", directory.display()));
+    console.line("下一步：");
+    console.line(format!("  1. 编辑 {}/src/lib.rs", directory.display()));
+    console.line(format!("  2. cargo build -p {crate_name}"));
+    console.line(format!("  3. mkdir -p data/plugins/{id}"));
+    console.line(format!(
+        "     cp target/debug/{entry} data/plugins/{id}/ && cp {}/plugin.toml data/plugins/{id}/",
+        directory.display()
+    ));
+    console.line(format!("  4. cargo run -- plugin:enable {id}"));
+
+    Ok(())
+}
+
+/// Show a plugin's help.txt (registered via hyper.help).
+#[command("plugin:help")]
+pub async fn plugin_help(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
+    let path = plugins.dir().join(&id).join("help.txt");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            for line in text.lines() {
+                console.line(line.to_string());
+            }
+        }
+        Err(_) => console.error(format!("插件 {id} 没有 help.txt")),
+    }
+
+    Ok(())
+}
+
 /// Enable a plugin and start it.
 #[command("plugin:enable")]
-pub async fn plugin_enable(
-    id: String,
-    plugins: Inject<PluginHost>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn plugin_enable(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
     plugins.set_enabled(&id, true).await?;
     console.success(format!("插件 {id} 已启用"));
 
@@ -144,11 +226,7 @@ pub async fn plugin_enable(
 
 /// Disable a plugin and stop it.
 #[command("plugin:disable")]
-pub async fn plugin_disable(
-    id: String,
-    plugins: Inject<PluginHost>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn plugin_disable(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
     plugins.set_enabled(&id, false).await?;
     console.success(format!("插件 {id} 已停用"));
 
@@ -157,11 +235,7 @@ pub async fn plugin_disable(
 
 /// Start a stopped plugin.
 #[command("plugin:start")]
-pub async fn plugin_start(
-    id: String,
-    plugins: Inject<PluginHost>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn plugin_start(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
     plugins.start(&id).await?;
     console.success(format!("插件 {id} 已启动"));
 
@@ -170,11 +244,7 @@ pub async fn plugin_start(
 
 /// Stop a running plugin.
 #[command("plugin:stop")]
-pub async fn plugin_stop(
-    id: String,
-    plugins: Inject<PluginHost>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn plugin_stop(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
     plugins.stop(&id).await?;
     console.success(format!("插件 {id} 已停止"));
 
@@ -183,11 +253,7 @@ pub async fn plugin_stop(
 
 /// Remove an installed plugin from disk.
 #[command("plugin:remove")]
-pub async fn plugin_remove(
-    id: String,
-    plugins: Inject<PluginHost>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn plugin_remove(id: String, plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
     let _ = plugins.stop(&id).await;
     let directory = plugins.dir().join(&id);
 
@@ -205,9 +271,7 @@ pub async fn plugin_remove(
 pub async fn update_check(console: &mut Console) -> laravel::Result<()> {
     let release = fetch_latest_release().await?;
     let Some(tag) = release["tag_name"].as_str() else {
-        let message = release["message"]
-            .as_str()
-            .unwrap_or("GitHub API returned no tag_name");
+        let message = release["message"].as_str().unwrap_or("GitHub API returned no tag_name");
         console.error(format!("检查更新失败：{message}"));
         return Ok(());
     };
@@ -241,10 +305,7 @@ pub async fn update_apply(console: &mut Console) -> laravel::Result<()> {
     };
 
     let name = asset["name"].as_str().unwrap_or("release.zip");
-    let url = asset["browser_download_url"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
+    let url = asset["browser_download_url"].as_str().unwrap_or_default().to_string();
     let config = laravel::config();
     let hyper = config.section::<Hyper>();
     let stage = PathBuf::from(&hyper.data_dir).join("update").join(&tag);
@@ -252,9 +313,7 @@ pub async fn update_apply(console: &mut Console) -> laravel::Result<()> {
     tokio::fs::create_dir_all(&stage).await?;
 
     console.info(format!("下载 {name} ..."));
-    let response = client::get(url)
-        .header("User-Agent", "hyper-bot")
-        .await?;
+    let response = client::get(url).header("User-Agent", "hyper-bot").await?;
     if response.failed() {
         console.error(format!("下载失败：HTTP {}", response.status()));
         return Ok(());
@@ -343,9 +402,7 @@ pub async fn event_emit(
     console: &mut Console,
 ) -> laravel::Result<()> {
     runtime.start().await?;
-    runtime
-        .emit_synthetic_message(&channel, &user, &content)
-        .await;
+    runtime.emit_synthetic_message(&channel, &user, &content).await;
     tokio::time::sleep(Duration::from_millis(2000)).await;
     console.success(format!("已发送事件：{content}"));
 
@@ -372,10 +429,7 @@ pub async fn message_send(
 
 /// Run the bot runtime in the foreground (plugins + protocol client).
 #[command("bot:run")]
-pub async fn bot_run(
-    runtime: Inject<BotRuntime>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn bot_run(runtime: Inject<BotRuntime>, console: &mut Console) -> laravel::Result<()> {
     runtime.start().await?;
     console.success("bot runtime started; press Ctrl+C to stop");
 
@@ -431,11 +485,7 @@ fn derive_id(source: &str) -> String {
 
     let id = id.trim_matches('-').to_string();
 
-    if id.is_empty() {
-        "plugin".to_string()
-    } else {
-        id
-    }
+    if id.is_empty() { "plugin".to_string() } else { id }
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {

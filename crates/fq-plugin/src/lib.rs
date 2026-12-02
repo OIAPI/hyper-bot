@@ -41,10 +41,7 @@ fn storage_key(prefix: &str, session: &Session) -> String {
 
 fn book_id_from(content: &str) -> Option<String> {
     let start = content.find("book_id=")? + "book_id=".len();
-    let digits: String = content[start..]
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
+    let digits: String = content[start..].chars().take_while(|ch| ch.is_ascii_digit()).collect();
 
     if (13..=32).contains(&digits.len()) {
         Some(digits)
@@ -109,12 +106,7 @@ fn chinese_number(text: &str) -> Option<i64> {
 }
 
 fn format_book(book: &serde_json::Value) -> String {
-    let text = |key: &str| {
-        book.get(key)
-            .and_then(|value| value.as_str())
-            .unwrap_or("")
-            .to_string()
-    };
+    let text = |key: &str| book.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string();
     let number = |key: &str| {
         book.get(key)
             .and_then(|value| value.as_i64())
@@ -131,11 +123,7 @@ fn format_book(book: &serde_json::Value) -> String {
     let id = text("id");
     let docs = {
         let docs = text("docs");
-        if docs.is_empty() {
-            text("abstract")
-        } else {
-            docs
-        }
+        if docs.is_empty() { text("abstract") } else { docs }
     };
     let serial = if number("serial") > 0 {
         number("serial")
@@ -191,10 +179,7 @@ fn fetch_book(hyper: &Hyper, config: &Config, storage: &Storage, session: &Sessi
 
     storage.set(&storage_key("book", session), id);
 
-    let thumb = book
-        .get("thumb")
-        .and_then(|thumb| thumb.as_str())
-        .unwrap_or("");
+    let thumb = book.get("thumb").and_then(|thumb| thumb.as_str()).unwrap_or("");
     let details = format_book(&book);
 
     if thumb.is_empty() {
@@ -241,18 +226,9 @@ fn search(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session, 
 
     let mut lines = vec![format!("共搜索到 {} 条数据：", items.len())];
     for (index, item) in items.iter().take(10).enumerate() {
-        let title = item
-            .get("title")
-            .and_then(|title| title.as_str())
-            .unwrap_or("");
-        let author = item
-            .get("author")
-            .and_then(|author| author.as_str())
-            .unwrap_or("");
-        let id = item
-            .get("id")
-            .and_then(|id| id.as_str())
-            .unwrap_or("");
+        let title = item.get("title").and_then(|title| title.as_str()).unwrap_or("");
+        let author = item.get("author").and_then(|author| author.as_str()).unwrap_or("");
+        let id = item.get("id").and_then(|id| id.as_str()).unwrap_or("");
         lines.push(format!("{}.《{title}》 {author}  id={id}", index + 1));
     }
     lines.push("\n发送「番茄选 <序号>」查看详情".to_string());
@@ -260,13 +236,7 @@ fn search(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session, 
     action(lines.join("\n"))
 }
 
-fn chapter(
-    hyper: &Hyper,
-    config: &Config,
-    storage: &Storage,
-    session: &Session,
-    number_text: &str,
-) -> String {
+fn chapter(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session, number_text: &str) -> String {
     let Some(book_id) = storage.get(&storage_key("book", session)) else {
         return action("请先发送「番茄搜 关键词」并选书，或发送 book_id=<id>");
     };
@@ -309,10 +279,7 @@ fn chapter(
         .or_else(|| item.get("title"))
         .and_then(|title| title.as_str())
         .unwrap_or("");
-    let content = item
-        .get("content")
-        .and_then(|content| content.as_str())
-        .unwrap_or("");
+    let content = item.get("content").and_then(|content| content.as_str()).unwrap_or("");
 
     let mut text = if content.starts_with(title) {
         content.to_string()
@@ -354,20 +321,12 @@ fn handle(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session) 
         let Some(item) = items.get((index - 1).max(0) as usize) else {
             return Some(action("选择不存在"));
         };
-        let id = item
-            .get("id")
-            .and_then(|id| id.as_str())
-            .unwrap_or("")
-            .to_string();
+        let id = item.get("id").and_then(|id| id.as_str()).unwrap_or("").to_string();
         return Some(fetch_book(hyper, config, storage, session, &id));
     }
 
     if let Some(rest) = text.strip_prefix("番茄第") {
-        let number_text = rest
-            .trim()
-            .trim_end_matches('章')
-            .trim()
-            .to_string();
+        let number_text = rest.trim().trim_end_matches('章').trim().to_string();
         return Some(chapter(hyper, config, storage, session, &number_text));
     }
 
@@ -375,6 +334,10 @@ fn handle(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session) 
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help(
+        "番茄小说（fq）\n用法：\n  番茄搜 <关键词>\n  番茄选 <序号>\n  番茄第 <章节> 章\n  book_id=<id> 查看书籍",
+    );
+
     hyper.config_schema(json!({
         "type": "object",
         "properties": {
@@ -386,9 +349,7 @@ fn apply(hyper: &mut Hyper) {
         }
     }));
 
-    let config: Config = hyper.config().unwrap_or(Config {
-        api_url: default_api(),
-    });
+    let config: Config = hyper.config().unwrap_or(Config { api_url: default_api() });
     let storage = hyper.storage();
     let hyper_handle = hyper.clone();
 

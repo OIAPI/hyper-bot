@@ -58,14 +58,8 @@ fn incoming_content(data: &Value) -> String {
                     }
                 }
                 "mention" => {
-                    let id = data
-                        .get("user_id")
-                        .map(|id| id.to_string())
-                        .unwrap_or_default();
-                    let name = data
-                        .get("name")
-                        .and_then(|name| name.as_str())
-                        .unwrap_or("");
+                    let id = data.get("user_id").map(|id| id.to_string()).unwrap_or_default();
+                    let name = data.get("name").and_then(|name| name.as_str()).unwrap_or("");
                     html.push_str(&format!(
                         r#"<at id="{}" name="{}"/>"#,
                         xml_escape(&id),
@@ -100,11 +94,7 @@ fn sender_name(data: &Value) -> String {
         })
         .and_then(|name| name.as_str())
         .map(str::to_string)
-        .unwrap_or_else(|| {
-            data.get("sender_id")
-                .map(|id| id.to_string())
-                .unwrap_or_default()
-        })
+        .unwrap_or_else(|| data.get("sender_id").map(|id| id.to_string()).unwrap_or_default())
 }
 
 fn satori_event(event: &Value) -> Option<Value> {
@@ -113,26 +103,14 @@ fn satori_event(event: &Value) -> Option<Value> {
     }
 
     let data = event.get("data")?;
-    let self_id = event
-        .get("self_id")
-        .map(|id| id.to_string())
-        .unwrap_or_default();
+    let self_id = event.get("self_id").map(|id| id.to_string()).unwrap_or_default();
     let scene = data
         .get("message_scene")
         .and_then(|scene| scene.as_str())
         .unwrap_or("friend");
-    let peer_id = data
-        .get("peer_id")
-        .map(|id| id.to_string())
-        .unwrap_or_default();
-    let sender_id = data
-        .get("sender_id")
-        .map(|id| id.to_string())
-        .unwrap_or_default();
-    let message_seq = data
-        .get("message_seq")
-        .map(|id| id.to_string())
-        .unwrap_or_default();
+    let peer_id = data.get("peer_id").map(|id| id.to_string()).unwrap_or_default();
+    let sender_id = data.get("sender_id").map(|id| id.to_string()).unwrap_or_default();
+    let message_seq = data.get("message_seq").map(|id| id.to_string()).unwrap_or_default();
 
     let (channel_id, channel_type, guild_id) = match scene {
         "group" => (format!("group:{peer_id}"), 0, peer_id.clone()),

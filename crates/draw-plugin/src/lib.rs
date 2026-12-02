@@ -89,11 +89,7 @@ fn reward_text(super_mode: bool) -> String {
         roll == 1
     };
     let nothing = roll == 2;
-    let music = if super_mode {
-        matches!(roll, 6 | 20)
-    } else {
-        roll == 6
-    };
+    let music = if super_mode { matches!(roll, 6 | 20) } else { roll == 6 };
 
     if red_packet {
         let amount = fastrand::u32(1..=10) as f64 / 100.0;
@@ -157,8 +153,7 @@ fn fortune(hyper: &Hyper, session: &Session) -> String {
 
     match hyper.http_get(&url) {
         Ok(body) => {
-            let value: serde_json::Value =
-                serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+            let value: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
             let data = value.get("data");
             let image = data
                 .and_then(|data| data.get("url"))
@@ -180,6 +175,10 @@ fn fortune(hyper: &Hyper, session: &Session) -> String {
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help(
+        "抽奖 / 抽签（draw）\n触发词：\n  抽奖（每日 3 次，5 秒冷却）\n  超级抽奖（一次 3 次机会）\n  抽罚 / 超级抽罚\n  抽签 / 运势",
+    );
+
     let storage = hyper.storage();
     let hyper_handle = hyper.clone();
 

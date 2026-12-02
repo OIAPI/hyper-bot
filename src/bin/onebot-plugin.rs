@@ -122,10 +122,7 @@ fn onebot_content(event: &Value) -> String {
         return format!("<message>{html}</message>");
     }
 
-    let raw = event
-        .get("raw_message")
-        .and_then(|raw| raw.as_str())
-        .unwrap_or("");
+    let raw = event.get("raw_message").and_then(|raw| raw.as_str()).unwrap_or("");
     format!("<message>{}</message>", cq_to_xml(raw))
 }
 

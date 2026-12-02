@@ -169,6 +169,10 @@ fn handle_message(storage: &Storage, session: &Session) -> Option<String> {
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help(
+        "词条回复（reply）\n用法：\n  reply add 关键词 > 回复内容\n  reply del 关键词\n  reply list\n  reply clear\n发送任意匹配关键词的消息会自动回复；回复支持 {qq}/{user_name}/{group}/{raw} 占位符。",
+    );
+
     let storage = hyper.storage();
 
     let command_storage = storage.clone();

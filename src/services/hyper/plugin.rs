@@ -152,6 +152,23 @@ impl PluginHost {
             );
             let _ = std::fs::write(&manifest_path, manifest);
 
+            let help_path = plugin_dir.join("help.txt");
+            if !help_path.exists() {
+                let help = match protocol {
+                    "satori" => {
+                        "Satori 协议（satori）\n配置 data/plugins/satori/config.json：endpoint/token/platform\n启用：plugin:enable satori"
+                    }
+                    "onebot" => {
+                        "OneBot v11 协议（onebot）\n配置：ws_url（正向 WS）/ http_url（HTTP API）/ token\n启用：plugin:enable onebot"
+                    }
+                    "milky" => "Milky 协议（milky）\n配置：ws_url / http_url / token\n启用：plugin:enable milky",
+                    _ => {
+                        "QQ 官方机器人（qqbot）\n配置：app_id / secret / mode(ws|webhook) / webhook_port\n启用：plugin:enable qqbot"
+                    }
+                };
+                let _ = std::fs::write(&help_path, help);
+            }
+
             let config_path = plugin_dir.join("config.json");
             if !config_path.exists() {
                 let defaults = match id {
@@ -181,13 +198,12 @@ impl PluginHost {
                 );
             }
 
-            let script = format!("#!/usr/bin/env bash\nset -e\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nBIN=\"$DIR\"\nif [ -n \"$HYPER_BIN_DIR\" ]; then BIN=\"$HYPER_BIN_DIR\"; fi\nexec \"$BIN/{binary}\"\n");
+            let script = format!(
+                "#!/usr/bin/env bash\nset -e\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nBIN=\"$DIR\"\nif [ -n \"$HYPER_BIN_DIR\" ]; then BIN=\"$HYPER_BIN_DIR\"; fi\nexec \"$BIN/{binary}\"\n"
+            );
             let run_path = plugin_dir.join("run.sh");
             let _ = std::fs::write(&run_path, script);
-            let _ = std::fs::set_permissions(
-                &run_path,
-                std::os::unix::fs::PermissionsExt::from_mode(0o755),
-            );
+            let _ = std::fs::set_permissions(&run_path, std::os::unix::fs::PermissionsExt::from_mode(0o755));
         }
     }
 
@@ -233,6 +249,10 @@ impl PluginHost {
         }
 
         Ok(())
+    }
+
+    pub fn help(&self, id: &str) -> Option<String> {
+        std::fs::read_to_string(self.dir.join(id).join("help.txt")).ok()
     }
 
     pub fn config_path(&self, id: &str) -> PathBuf {
@@ -331,10 +351,7 @@ impl PluginHost {
             if manifest.enabled && manifest.auto_start {
                 if let Err(error) = self.start(&manifest.id).await {
                     self.log
-                        .error(
-                            "plugin",
-                            &format!("启动插件 {} 失败：{}", manifest.id, error),
-                        )
+                        .error("plugin", &format!("启动插件 {} 失败：{}", manifest.id, error))
                         .await;
                 }
             }
@@ -348,34 +365,23 @@ impl PluginHost {
             .load_manifests()
             .into_iter()
             .find(|manifest| manifest.id == id)
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("plugin {id} not found"),
-                )
-            })?;
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("plugin {id} not found")))?;
 
         let mut running = self.running.lock().await;
         if running.contains_key(id) {
             return Ok(());
         }
         if manifest.entry.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("plugin {id} has empty entry"),
-            )
-            .into());
+            return Err(
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("plugin {id} has empty entry")).into(),
+            );
         }
 
         let directory = self.dir.join(id);
         let native = manifest.entry.len() == 1 && manifest.entry[0].ends_with(".so");
         let (program, args) = if native {
-            let worker = std::env::var("HYPER_PLUGIN_WORKER")
-                .unwrap_or_else(|_| "hyper-plugin-worker".to_string());
-            (
-                worker,
-                vec![directory.join(&manifest.entry[0]).display().to_string()],
-            )
+            let worker = std::env::var("HYPER_PLUGIN_WORKER").unwrap_or_else(|_| "hyper-plugin-worker".to_string());
+            (worker, vec![directory.join(&manifest.entry[0]).display().to_string()])
         } else {
             (manifest.entry[0].clone(), manifest.entry[1..].to_vec())
         };
@@ -411,10 +417,7 @@ impl PluginHost {
 
         let ready_rx = if native {
             let (ready_tx, ready_rx) = oneshot::channel();
-            self.ready_waiters
-                .lock()
-                .await
-                .insert(id.to_string(), ready_tx);
+            self.ready_waiters.lock().await.insert(id.to_string(), ready_tx);
             Some(ready_rx)
         } else {
             None
@@ -444,12 +447,8 @@ impl PluginHost {
                 }
 
                 if let Some(schema) = value.get("config_schema").cloned() {
-                    config_schemas
-                        .lock()
-                        .await
-                        .insert(plugin_id.clone(), schema.clone());
-                    log.info(&plugin_id, &format!("config schema: {schema}"))
-                        .await;
+                    config_schemas.lock().await.insert(plugin_id.clone(), schema.clone());
+                    log.info(&plugin_id, &format!("config schema: {schema}")).await;
                     continue;
                 }
 
@@ -559,9 +558,7 @@ impl PluginHost {
             match tokio::time::timeout(Duration::from_secs(5), ready_rx).await {
                 Ok(Ok(())) => {}
                 _ => {
-                    self.log
-                        .warn("plugin", &format!("插件 {id} 5 秒内未上报 ready"))
-                        .await;
+                    self.log.warn("plugin", &format!("插件 {id} 5 秒内未上报 ready")).await;
                 }
             }
         }
@@ -663,11 +660,7 @@ impl PluginHost {
         };
 
         let Some(protocol_id) = protocol_id else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "no protocol plugin is running",
-            )
-            .into());
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no protocol plugin is running").into());
         };
 
         self.send_request(&protocol_id, method, params).await
@@ -694,25 +687,17 @@ impl PluginHost {
             let running = self.running.lock().await;
             let Some(plugin) = running.get(id) else {
                 self.pending.lock().await.remove(&request_id);
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("plugin {id} is not running"),
-                )
-                .into());
+                return Err(
+                    std::io::Error::new(std::io::ErrorKind::NotFound, format!("plugin {id} is not running")).into(),
+                );
             };
             let mut stdin = plugin.stdin.lock().await;
-            stdin
-                .write_all(format!("{payload}\n").as_bytes())
-                .await?;
+            stdin.write_all(format!("{payload}\n").as_bytes()).await?;
         }
 
         match tokio::time::timeout(Duration::from_secs(15), receiver).await {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(_)) => Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "plugin response channel closed",
-            )
-            .into()),
+            Ok(Err(_)) => Err(std::io::Error::new(std::io::ErrorKind::Other, "plugin response channel closed").into()),
             Err(_) => {
                 self.pending.lock().await.remove(&request_id);
                 Err(std::io::Error::new(

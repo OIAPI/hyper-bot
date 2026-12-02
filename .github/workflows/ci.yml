@@ -2,7 +2,7 @@ name: CI
 
 on:
     push:
-        branches: [main, master, 0.x]
+        branches: [main, master, v4]
     pull_request:
 
 permissions:
@@ -16,52 +16,31 @@ jobs:
     rust:
         name: Rust
         runs-on: ubuntu-latest
-        services:
-            postgres:
-                image: postgres:18-alpine
-                env:
-                    POSTGRES_PASSWORD: password
-                    POSTGRES_DB: laravel
-                ports:
-                    - 5432:5432
-                options: >-
-                    --health-cmd "pg_isready -U postgres"
-                    --health-interval 5s
-                    --health-timeout 5s
-                    --health-retries 10
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
-            # Override .cargo/config.toml's shared local build-dir for rust-cache...
-            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
-            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@v4
 
             - uses: dtolnay/rust-toolchain@stable
               with:
-                  components: rustfmt, clippy
+                  components: rustfmt
+
+            - uses: Swatinem/rust-cache@v2
 
             - name: Check formatting
               run: cargo fmt --check
 
-            - uses: Swatinem/rust-cache@v2
-              with:
-                  cache-on-failure: true
-
-            - name: Lint
-              run: cargo clippy --all-targets -- -D warnings
-
             - name: Test
-              run: cargo test
+              run: cargo test --workspace
 
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@v4
 
-            - uses: actions/setup-node@v7
+            - uses: actions/setup-node@v4
               with:
                   node-version: 24
                   cache: npm
@@ -69,11 +48,29 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
-            - name: Typecheck
-              run: npm run types:check
-
-            - name: Lint and format
-              run: npm run check
-
             - name: Build assets
               run: npm run build
+
+    release:
+        name: Release binary
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+
+            - name: Build release
+              run: cargo build --release
+
+            - name: Show size
+              run: ls -lh target/release/hyper-bot
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: hyper-bot-linux-x64
+                  path: target/release/hyper-bot

@@ -59,12 +59,7 @@ async fn main() {
     ws_loop(endpoint, token, sender).await;
 }
 
-async fn stdin_loop(
-    sender: mpsc::Sender<String>,
-    endpoint: String,
-    token: String,
-    platform: String,
-) {
+async fn stdin_loop(sender: mpsc::Sender<String>, endpoint: String, token: String, platform: String) {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
 
     while let Ok(Some(line)) = lines.next_line().await {
@@ -116,11 +111,7 @@ async fn ws_loop(endpoint: String, token: String, sender: mpsc::Sender<String>) 
                     },
                 });
 
-                if write
-                    .send(Message::Text(identify.to_string().into()))
-                    .await
-                    .is_err()
-                {
+                if write.send(Message::Text(identify.to_string().into())).await.is_err() {
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     continue;
                 }
@@ -198,13 +189,7 @@ async fn ws_loop(endpoint: String, token: String, sender: mpsc::Sender<String>) 
     }
 }
 
-async fn call_api(
-    endpoint: &str,
-    token: &str,
-    platform: &str,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
+async fn call_api(endpoint: &str, token: &str, platform: &str, method: &str, params: Value) -> Result<Value, String> {
     let url = format!("{}/v1/{method}", endpoint.trim_end_matches('/'));
     let client = reqwest::Client::new();
     let mut request = client

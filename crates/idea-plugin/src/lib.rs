@@ -167,10 +167,7 @@ fn linux_state(storage: &Storage, session: &Session) -> (String, u64) {
         .and_then(|command| command.as_str())
         .unwrap_or("")
         .to_string();
-    let page = value
-        .get("page")
-        .and_then(|page| page.as_u64())
-        .unwrap_or(1);
+    let page = value.get("page").and_then(|page| page.as_u64()).unwrap_or(1);
     (command, page)
 }
 
@@ -181,12 +178,7 @@ fn set_linux_state(storage: &Storage, session: &Session, command: &str, page: u6
     );
 }
 
-fn handle(
-    hyper: &Hyper,
-    config: &Config,
-    storage: &Storage,
-    session: &Session,
-) -> Option<String> {
+fn handle(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session) -> Option<String> {
     let text = session.stripped_content().trim().to_string();
 
     match text.as_str() {
@@ -304,6 +296,10 @@ fn handle(
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help(
+        "Idea 杂项（idea）\n触发词：\n  开启报时 / 关闭报时（管理员）\n  运行时间 / 土豆\n  性别鉴定 <名字>\n  发图 <url>\n  转 大/中/小\n  Linux搜索 <命令>、Linux上一页、Linux下一页、Linux选择 <序号>、Linux列表",
+    );
+
     hyper.config_schema(json!({
         "type": "object",
         "properties": {
@@ -356,15 +352,7 @@ fn chrono_like_now() -> (u64, u64, String) {
     // 本地时区依赖系统；用 UTC 偏移近似，报时只用于整点判断。
     let minutes = (seconds / 60) % 60;
     let hours = (seconds / 3600) % 24;
-    let text = format!(
-        "{}",
-        format_args!(
-            "{:02}:{:02}:{:02}",
-            hours,
-            minutes,
-            seconds % 60
-        )
-    );
+    let text = format!("{}", format_args!("{:02}:{:02}:{:02}", hours, minutes, seconds % 60));
     (minutes, seconds % 60, text)
 }
 

@@ -12,6 +12,8 @@ fn default_greeting() -> String {
 }
 
 fn apply(hyper: &mut Hyper) {
+    hyper.help("你好示例（hello）\n用法：发送 hello 小明；发送 ping 得到 pong；发送 count 计数。");
+
     hyper.config_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -40,9 +42,7 @@ fn apply(hyper: &mut Hyper) {
                 .unwrap_or(0)
                 + 1;
             storage.set("count", &count.to_string());
-            return Some(format!(
-                r#"{{"type":"reply","content":"count={count}"}}"#
-            ));
+            return Some(format!(r#"{{"type":"reply","content":"count={count}"}}"#));
         }
 
         None
@@ -60,10 +60,7 @@ fn apply(hyper: &mut Hyper) {
             } else {
                 name.to_string()
             };
-            Some(format!(
-                r#"{{"type":"reply","content":"{}，{}"}}"#,
-                greeting, name
-            ))
+            Some(format!(r#"{{"type":"reply","content":"{}，{}"}}"#, greeting, name))
         },
     );
 }

@@ -6,17 +6,13 @@ use std::path::PathBuf;
 
 pub mod elements;
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// 宿主调用钩子时写入插件提供的缓冲区，避免跨分配器释放。
 /// 返回 0 表示不处理；返回字节数表示已写入（不含 NUL）；
 /// 返回值大于 out_cap 时表示所需字节数（含 NUL），宿主扩容后重试。
-pub type HookCallback = extern "C" fn(
-    user: *mut c_void,
-    payload: *const c_char,
-    out: *mut c_char,
-    out_cap: usize,
-) -> usize;
+pub type HookCallback =
+    extern "C" fn(user: *mut c_void, payload: *const c_char, out: *mut c_char, out_cap: usize) -> usize;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -24,18 +20,13 @@ pub struct HostApi {
     pub abi_version: u32,
     pub host_ctx: *mut c_void,
     pub log: extern "C" fn(*mut c_void, *const c_char, *const c_char),
-    pub register_hook:
-        extern "C" fn(*mut c_void, *const c_char, HookCallback, *mut c_void) -> u64,
-    pub register_command: extern "C" fn(
-        *mut c_void,
-        *const c_char,
-        *const c_char,
-        *const c_char,
-        HookCallback,
-        *mut c_void,
-    ) -> u64,
+    pub register_hook: extern "C" fn(*mut c_void, *const c_char, HookCallback, *mut c_void) -> u64,
+    pub register_command:
+        extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char, HookCallback, *mut c_void) -> u64,
     pub register_config: extern "C" fn(*mut c_void, *const c_char),
     pub emit_action: extern "C" fn(*mut c_void, *const c_char),
+    /// 注册插件帮助文本（写入插件目录 help.txt，供 help 插件/CLI 读取）。
+    pub register_help: extern "C" fn(*mut c_void, *const c_char),
 }
 
 #[derive(Debug, Default, Clone, serde::Deserialize)]
@@ -168,6 +159,12 @@ impl Hyper {
         self.register_hook("bot/request", handler);
     }
 
+    /// 注册帮助文本：首行建议写「名称（id）」，供 help 插件展示。
+    pub fn help(&self, text: &str) {
+        let text = CString::new(text).unwrap_or_default();
+        (self.host.register_help)(self.host.host_ctx, text.as_ptr());
+    }
+
     /// 声明配置 schema（JSON Schema 子集），供 WebUI 生成表单。
     pub fn config_schema(&self, schema: serde_json::Value) {
         let text = CString::new(schema.to_string()).unwrap_or_default();
@@ -192,12 +189,7 @@ impl Hyper {
     {
         let name = CString::new(hook).unwrap_or_default();
         let user = Box::into_raw(Box::new(handler)) as *mut c_void;
-        (self.host.register_hook)(
-            self.host.host_ctx,
-            name.as_ptr(),
-            trampoline::<F>,
-            user,
-        );
+        (self.host.register_hook)(self.host.host_ctx, name.as_ptr(), trampoline::<F>, user);
     }
 
     /// 命令注册：命令文本作为 payload 的 content 传给回调。
@@ -209,13 +201,8 @@ impl Hyper {
     }
 
     /// 带选项的命令：cooldown_ms / permission / pattern。
-    pub fn command_with<F>(
-        &mut self,
-        name: &str,
-        description: &str,
-        options: serde_json::Value,
-        handler: F,
-    ) where
+    pub fn command_with<F>(&mut self, name: &str, description: &str, options: serde_json::Value, handler: F)
+    where
         F: Fn(&Session) -> Option<String> + Send + Sync + 'static,
     {
         let name = CString::new(name).unwrap_or_default();
@@ -250,9 +237,7 @@ impl Hyper {
 
     /// 可克隆的存储句柄，便于在钩子闭包里使用（避免借用 hyper）。
     pub fn storage(&self) -> Storage {
-        Storage {
-            root: self.data_dir(),
-        }
+        Storage { root: self.data_dir() }
     }
 
     fn storage_path(&self, key: &str) -> PathBuf {
@@ -295,11 +280,7 @@ impl Hyper {
         response.into_string().map_err(|error| error.to_string())
     }
 
-    pub fn http_get_with_headers(
-        &self,
-        url: &str,
-        headers: &[(&str, &str)],
-    ) -> Result<String, String> {
+    pub fn http_get_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
         let mut request = ureq::get(url).timeout(std::time::Duration::from_secs(10));
         for (name, value) in headers {
             request = request.set(name, value);
@@ -367,18 +348,11 @@ impl Storage {
     }
 }
 
-extern "C" fn trampoline<F>(
-    user: *mut c_void,
-    payload: *const c_char,
-    out: *mut c_char,
-    out_cap: usize,
-) -> usize
+extern "C" fn trampoline<F>(user: *mut c_void, payload: *const c_char, out: *mut c_char, out_cap: usize) -> usize
 where
     F: Fn(&Session) -> Option<String>,
 {
-    let text = unsafe { CStr::from_ptr(payload) }
-        .to_str()
-        .unwrap_or("{}");
+    let text = unsafe { CStr::from_ptr(payload) }.to_str().unwrap_or("{}");
     let session: Session = serde_json::from_str(text).unwrap_or_default();
     let handler = unsafe { &*(user as *const F) };
     let Some(response) = handler(&session) else {

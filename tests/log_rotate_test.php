@@ -4,7 +4,7 @@ declare(strict_types=1);
  * 日志文件规模回归：轮转上限、备份裁剪、保留天数、尾部读取。
  * 每个场景用独立进程内的新实例，并显式重置 lastSweep 静态守卫。
  */
-$root = '/storage/emulated/0/model/hyper.lkaa.top';
+$root = dirname(__DIR__);
 require $root . '/Include.php';
 
 use Core\Log\FileHandler;

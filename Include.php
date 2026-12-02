@@ -12,7 +12,6 @@ define('__temp__', __DIR__ . '/runtime');
 define('__runtime__', __DIR__ . '/runtime');
 define('__logger__', __runtime__ . '/log');
 define('__message__', __runtime__ . '/message');
-define('debug', true);
 define('APP_PATH', __app__);
 
 // bin/hyper install 需要在没有 vendor 时也能跑，用常量跳过 autoload

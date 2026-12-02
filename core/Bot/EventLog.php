@@ -16,6 +16,9 @@ final class EventLog
 {
     public const KEY = 'webui:events';
     public const MAX = 2000;
+    private const TRIM_INTERVAL = 50;
+    /** @var array<string, int> */
+    private static array $writesSinceTrim = [];
 
     /**
      * 当前账号的事件流键。
@@ -54,7 +57,13 @@ final class EventLog
         ];
         $key = self::key();
         $store->zadd($key, microtime(true), (string)json_encode($entry, JSON_UNESCAPED_UNICODE));
-        $store->ztrim($key, self::MAX);
+        $count = (self::$writesSinceTrim[$key] ?? 0) + 1;
+        if ($count >= self::TRIM_INTERVAL) {
+            self::$writesSinceTrim[$key] = 0;
+            $store->ztrim($key, self::MAX);
+        } else {
+            self::$writesSinceTrim[$key] = $count;
+        }
     }
 
     /** 某些协议把 raw_message 给成消息段数组，这里统一成文本，避免 Array to string */

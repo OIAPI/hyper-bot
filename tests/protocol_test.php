@@ -11,7 +11,7 @@ if (!class_exists('Swoole\Coroutine', false)) {
     eval('namespace Swoole; class Coroutine { public static function getCid(): int { return 0; } public static function getContext(): ?object { return null; } public static function create(callable $fn, ...$args) { return null; } public static function sleep($t) {} }');
 }
 
-define('__root__', dirname(__DIR__, 2) . '/hyper.lkaa.top');
+define('__root__', dirname(__DIR__));
 require __root__ . '/Include.php';
 
 $fail = 0;

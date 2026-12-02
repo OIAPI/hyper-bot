@@ -12,7 +12,9 @@ use Utils\Logger;
  * 对用户来说这就是「后台突然什么都用不了」，而实际上只要降级到文件存储就能继续用。
  */
 final class ResilientStore implements Store {
+    private const RETRY_COOLDOWN = 30;
     private bool $degraded = false;
+    private int $degradedUntil = 0;
 
     public function __construct(
         private Store $primary,
@@ -36,14 +38,24 @@ final class ResilientStore implements Store {
     /** @template T @param callable(Store):T $fn @return T */
     private function run(callable $fn, mixed $default = null): mixed
     {
-        if ($this->degraded) {
+        if ($this->degraded && time() < $this->degradedUntil) {
             return $fn($this->fallback);
         }
         try {
-            return $fn($this->primary);
+            $result = $fn($this->primary);
+            if ($this->degraded) {
+                $this->degraded = false;
+                $this->degradedUntil = 0;
+                Logger::info('主存储（' . $this->primaryName . '）已恢复连接');
+            }
+            return $result;
         } catch (\Throwable $e) {
+            $wasDegraded = $this->degraded;
             $this->degraded = true;
-            Logger::warning('主存储（' . $this->primaryName . '）不可用，已切换文件存储：' . $e->getMessage());
+            $this->degradedUntil = time() + self::RETRY_COOLDOWN;
+            if (!$wasDegraded) {
+                Logger::warning('主存储（' . $this->primaryName . '）不可用，暂切换文件存储（' . self::RETRY_COOLDOWN . 's 后尝试恢复）：' . $e->getMessage());
+            }
             return $fn($this->fallback);
         }
     }

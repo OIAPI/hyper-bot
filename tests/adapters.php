@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require '/storage/emulated/0/model/hyper.lkaa.top/Include.php';
+require dirname(__DIR__) . '/Include.php';
 
 $fail = 0;
 $ok = function (string $name, bool $cond, string $d = '') use (&$fail) {

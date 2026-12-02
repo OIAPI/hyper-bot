@@ -105,16 +105,22 @@ final class Dispatcher
             $executed = 0;
             $permission = $this->userPermissionLevel($event);
             $groupEnabled = $this->groupEnabled($event);
+            $pluginAllowedCache = [];
 
             foreach ($rules as $rule) {
                 if ($this->groupPluginConfig !== null && $event->groupId() !== '') {
                     $class = (string)($rule['class'] ?? '');
-                    if ($class !== '' && !($this->groupPluginConfig)($event, $class)) {
-                        $this->logger->debug('hook skipped: group plugin off', [
-                            'plugin' => $class,
-                            'group'  => $event->groupId(),
-                        ]);
-                        continue;
+                    if ($class !== '') {
+                        if (!array_key_exists($class, $pluginAllowedCache)) {
+                            $pluginAllowedCache[$class] = (bool)($this->groupPluginConfig)($event, $class);
+                        }
+                        if (!$pluginAllowedCache[$class]) {
+                            $this->logger->debug('hook skipped: group plugin off', [
+                                'plugin' => $class,
+                                'group'  => $event->groupId(),
+                            ]);
+                            continue;
+                        }
                     }
                 }
                 if (!$this->allowed($rule, $event, $permission, $groupEnabled)) {

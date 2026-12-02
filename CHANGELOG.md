@@ -1,6 +1,29 @@
 # 更新日志
 
-当前发布版本：**3.3.17**。
+当前发布版本：**3.3.18**。
+
+## 3.3.18
+
+- 修复长期运行约 3 天后硬盘高读写、内存增长与循环空转导致服务器卡死的稳定性隐患：
+  - **Swoole 日志与进程回收**（`controller/Server/HttpServer.php`、`bin/hyper.sh`）：
+    - 将 Swoole 自身 `log_file` 从 `logger.log` 独立为 `swoole.log`，避免 `Utils\Logger` 按 8MB 轮转/清理时 Swoole 持续写入已删除 inode 造成隐形占盘；
+    - 默认限制 `worker_num`（`min(2, cpu_num)`，可通过 `http.worker_num` 覆盖）与 `max_request = 10000`（可通过 `http.max_request` 覆盖），避免低内存机器多进程膨胀或长期运行内存碎片累积进 swap；
+    - 调整 `onWorkerStart` 中 `Timer::clearAll()` 与定时任务 `Timer::tick(30000)` 的调用顺序，修复周期任务被立即清除的问题；
+    - `Event::add(STDIN)` 在 `feof($fd)` 时主动摘除监听，`bin/hyper.sh` 启动前若 `hyper-<port>.log` 超过 16MB 自动轮转保留 1 份，保留控制台输出的同时避免无限增长。
+  - **调试日志与消息日志保留策略**（`Include.php`、`utils/Logger.php`、`utils/MessageLog.php`）：
+    - 移除 `Include.php` 硬编码的 `define('debug', true)`，`Utils\Logger::debug()` 改为在未定义常量时动态读取 `Core\Config::bool('app.debug', false)`；
+    - `MessageLog` 新增按天过期清理（默认 `MAX_DAYS = 30`，按小时节流），避免 `runtime/message` 只增不减。
+  - **数据库 / Redis 降级与高频写放大优化**（`core/Store/PdoStore.php`、`CachedStore.php`、`ResilientStore.php`、`core/Bot/EventLog.php`、`core/Bot/Dispatcher.php`）：
+    - 为 `hyper_z` 补充 `(k, member(128))`（MySQL）与 `(k, md5(member))`（PgSQL）索引，`ztrim()` 改为按主键 `id` 分批（500/批）删除，`PdoStore::isConnectionLost()` 增加 PgSQL `57P01/57P02/57P03` 识别；
+    - `EventLog::record()` 对 `ztrim()` 每 50 次写入节流裁剪一次，降低数据库事务与扫描压力；
+    - `ResilientStore` 与 `CachedStore` 改为 30s 冷却后自动探测恢复主存储/Redis 缓存，避免短暂抖动后永久降级为 `FileStore` 触发扫盘风暴；
+    - `Dispatcher::dispatch()` 内按插件类缓存单次分发的 `groupPluginConfig` 判定结果。
+  - **协议常驻连接防护**（`protocol/QqBot/EventClient.php`、`protocol/OneBot/WsHub.php`、`protocol/Milky/EventClient.php`）：
+    - 清理并限制 `QqBot\EventClient::$passive`（移除冗余 `raw` 报文）与 `WsHub::notice()` 静态表上限，`WsHub::callApi()` 用 `try/finally` 释放 `$pending`；
+    - 为 WS/SSE 循环增加空帧、`WEBSOCKET_OPCODE_CLOSE` 及半关闭休眠保护，防止 0 延迟死循环。
+- CI 与回归测试：
+  - 新增 `tests/stability_guard_test.php`，修复 4 个测试脚本里的本机硬编码路径；
+  - `.github/workflows/dev.yml` 新增 `php-tests`（PHP 8.5）自动化测试任务。
 
 ## 3.3.17
 

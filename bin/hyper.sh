@@ -187,6 +187,14 @@ cmd_start() {
   #
   # 必须走 php_run（而不是直接 exec $PHP_BIN）：受挂载限制的 wrapper
   # 没有可执行位，直接跑会 Permission denied，但 `bash <wrapper>` 可以。
+  # 若历史控制台日志超过 16MB，启动前先轮转保留 1 份，避免无上限膨胀
+  if [[ -f "$LOG_FILE" ]]; then
+    local log_bytes=0
+    log_bytes="$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)"
+    if [[ "$log_bytes" -gt 16777216 ]]; then
+      mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+    fi
+  fi
   local php_cmd
   php_cmd="$(declare -f php_run); PHP_BIN=$(printf '%q' "$PHP_BIN"); php_run $(printf '%q ' "${args[@]}")"
   nohup bash -c "$php_cmd" >"$LOG_FILE" 2>&1 &

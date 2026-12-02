@@ -158,8 +158,8 @@ final class PdoStore implements Store
         if ($sqlState === '') {
             $sqlState = (string)$e->getCode();
         }
-        // SQLSTATE 08 类 = connection exception
-        if (str_starts_with($sqlState, '08')) {
+        // SQLSTATE 08 类 = connection exception；57P01/57P02/57P03 = PgSQL 服务端重启/强踢连接
+        if (str_starts_with($sqlState, '08') || in_array($sqlState, ['57P01', '57P02', '57P03'], true)) {
             return true;
         }
         if (in_array($driverCode, self::LOST_DRIVER_CODES, true)) {
@@ -220,8 +220,15 @@ final class PdoStore implements Store
                 k VARCHAR(191) NOT NULL,
                 member LONGTEXT NOT NULL,
                 score DOUBLE NOT NULL,
-                INDEX idx_z_k_score (k, score)
+                INDEX idx_z_k_score (k, score),
+                INDEX idx_z_k_member (k, member(128))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            // 兼容既有表补建索引，避免 zadd() 的 DELETE WHERE k=? AND member=? 全表扫描
+            try {
+                $this->pdo->exec("CREATE INDEX idx_z_k_member ON {$this->z} (k, member(128))");
+            } catch (\Throwable) {
+                // 索引已存在时忽略（MySQL 无通用 CREATE INDEX IF NOT EXISTS）
+            }
             return;
         }
         $this->pdo->exec("CREATE TABLE IF NOT EXISTS {$this->kv} (
@@ -237,6 +244,10 @@ final class PdoStore implements Store
         )");
         if ($driver !== 'sqlite') {
             $this->pdo->exec("CREATE INDEX IF NOT EXISTS idx_{$this->z}_k_score ON {$this->z} (k, score)");
+            try {
+                $this->pdo->exec("CREATE INDEX IF NOT EXISTS idx_{$this->z}_k_md5 ON {$this->z} (k, md5(member))");
+            } catch (\Throwable) {
+            }
         }
     }
 
@@ -429,23 +440,31 @@ final class PdoStore implements Store
             if ($total <= $keep) {
                 return 0;
             }
-            $stmt = $pdo->prepare("SELECT member FROM {$this->z} WHERE k = ? ORDER BY score ASC LIMIT ?");
+            $excess = max(0, $total - max(0, $keep));
+            if ($excess <= 0) {
+                return 0;
+            }
+            $stmt = $pdo->prepare("SELECT id FROM {$this->z} WHERE k = ? ORDER BY score ASC, id ASC LIMIT ?");
             $stmt->bindValue(1, $key);
-            $stmt->bindValue(2, max(0, $total - $keep), PDO::PARAM_INT);
+            $stmt->bindValue(2, $excess, PDO::PARAM_INT);
             $stmt->execute();
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
             $stmt->closeCursor();
-            $members = array_values(array_filter(
-                array_map(static fn($r) => (string)($r['member'] ?? ''), is_array($rows) ? $rows : []),
-                static fn(string $m): bool => $m !== ''
+            $ids = array_values(array_filter(
+                array_map(static fn($r) => (int)($r['id'] ?? 0), is_array($rows) ? $rows : []),
+                static fn(int $id): bool => $id > 0
             ));
-            if ($members === []) {
+            if ($ids === []) {
                 return 0;
             }
-            $marks = implode(',', array_fill(0, count($members), '?'));
-            $stmt = $pdo->prepare("DELETE FROM {$this->z} WHERE k = ? AND member IN ({$marks})");
-            $stmt->execute(array_merge([$key], $members));
-            return $stmt->rowCount();
+            $deleted = 0;
+            foreach (array_chunk($ids, 500) as $chunk) {
+                $marks = implode(',', array_fill(0, count($chunk), '?'));
+                $delStmt = $pdo->prepare("DELETE FROM {$this->z} WHERE id IN ({$marks})");
+                $delStmt->execute($chunk);
+                $deleted += $delStmt->rowCount();
+            }
+            return $deleted;
         });
     }
 }

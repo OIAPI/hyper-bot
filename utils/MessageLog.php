@@ -24,10 +24,18 @@ class MessageLog
     /** 保留的轮转备份个数 */
     public const MAX_BACKUPS = 3;
 
+    /** 默认保留天数（超期自动清理，0 = 不清理） */
+    public const MAX_DAYS = 30;
+
+    /** 清理间隔（秒）：避免每次写消息都扫盘 */
+    private const SWEEP_INTERVAL = 3600;
+
     private static ?string $logDir = null;
     private static int $maxLineBytes = self::MAX_LINE_BYTES;
     private static int $rotateBytes = self::ROTATE_BYTES;
     private static int $maxBackups = self::MAX_BACKUPS;
+    private static int $maxDays = self::MAX_DAYS;
+    private static int $lastSweep = 0;
 
     /** 敏感字段（小写匹配，命中值替换为 ******） */
     private static array $sensitiveKeys = [
@@ -42,7 +50,8 @@ class MessageLog
         ?string $logDir = null,
         ?int $maxLineBytes = null,
         ?int $rotateBytes = null,
-        ?int $maxBackups = null
+        ?int $maxBackups = null,
+        ?int $maxDays = null
     ): void {
         if (is_string($logDir) && $logDir !== '') {
             self::$logDir = rtrim($logDir, '/');
@@ -56,6 +65,9 @@ class MessageLog
         }
         if ($maxBackups !== null && $maxBackups >= 0) {
             self::$maxBackups = $maxBackups;
+        }
+        if ($maxDays !== null && $maxDays >= 0) {
+            self::$maxDays = $maxDays;
         }
     }
 
@@ -98,7 +110,9 @@ class MessageLog
             }
 
             self::rotateIfNeeded($dir);
-            return self::append($dir, $json . PHP_EOL);
+            $written = self::append($dir, $json . PHP_EOL);
+            self::sweepOldDays();
+            return $written;
         } catch (\Throwable $e) {
             self::writeError($e->getMessage());
             return false;
@@ -292,6 +306,83 @@ class MessageLog
         sort($backups, SORT_STRING);
         foreach (array_slice($backups, 0, $excess) as $old) {
             @unlink($old);
+        }
+    }
+
+    /** 按天清理超过 MAX_DAYS 的旧消息日志，避免长期运行占满硬盘 */
+    private static function sweepOldDays(): void
+    {
+        if (self::$maxDays <= 0) {
+            return;
+        }
+        $now = time();
+        if ($now - self::$lastSweep < self::SWEEP_INTERVAL) {
+            return;
+        }
+        self::$lastSweep = $now;
+
+        $root = self::dir();
+        if (!is_dir($root)) {
+            return;
+        }
+        $cutoff = strtotime('-' . self::$maxDays . ' days', strtotime(date('Y-m-d', $now)));
+        if ($cutoff === false) {
+            return;
+        }
+
+        foreach (scandir($root) ?: [] as $year) {
+            if (!preg_match('/^\d{4}$/', $year)) {
+                continue;
+            }
+            $yearDir = $root . '/' . $year;
+            if (!is_dir($yearDir)) {
+                continue;
+            }
+            $keptMonths = 0;
+            foreach (scandir($yearDir) ?: [] as $month) {
+                if (!preg_match('/^\d{2}$/', $month)) {
+                    if ($month !== '.' && $month !== '..') {
+                        $keptMonths++;
+                    }
+                    continue;
+                }
+                $monthDir = $yearDir . '/' . $month;
+                if (!is_dir($monthDir)) {
+                    continue;
+                }
+                $keptDays = 0;
+                foreach (scandir($monthDir) ?: [] as $day) {
+                    if (!preg_match('/^\d{2}$/', $day)) {
+                        if ($day !== '.' && $day !== '..') {
+                            $keptDays++;
+                        }
+                        continue;
+                    }
+                    $dayDir = $monthDir . '/' . $day;
+                    if (!is_dir($dayDir)) {
+                        continue;
+                    }
+                    $ts = strtotime($year . '-' . $month . '-' . $day);
+                    if ($ts !== false && $ts < $cutoff) {
+                        foreach (scandir($dayDir) ?: [] as $f) {
+                            if ($f !== '.' && $f !== '..' && is_file($dayDir . '/' . $f)) {
+                                @unlink($dayDir . '/' . $f);
+                            }
+                        }
+                        @rmdir($dayDir);
+                        continue;
+                    }
+                    $keptDays++;
+                }
+                if ($keptDays === 0) {
+                    @rmdir($monthDir);
+                    continue;
+                }
+                $keptMonths++;
+            }
+            if ($keptMonths === 0) {
+                @rmdir($yearDir);
+            }
         }
     }
 

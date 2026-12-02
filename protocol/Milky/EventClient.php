@@ -188,7 +188,7 @@ class EventClient {
 	private static function wsLoop(Client $client): void {
 		while (self::$wsRunning) {
 			$frame = $client->recv(1.0);
-			if ($frame === false || $frame === null) {
+			if ($frame === false || $frame === null || $frame === '') {
 				$err = (int)$client->errCode;
 				// 110=ETIMEDOUT：1 秒没包是正常空闲
 				if ($err === self::readTimeoutCode()) continue;
@@ -200,9 +200,17 @@ class EventClient {
 					Logger::warning('[Milky] WS 连接关闭 | errCode=' . $err);
 					break;
 				}
+				Coroutine::sleep(0.05);
 				continue;
 			}
-			if (!$frame instanceof \Swoole\WebSocket\Frame) continue;
+			if (!$frame instanceof \Swoole\WebSocket\Frame) {
+				Coroutine::sleep(0.05);
+				continue;
+			}
+			if (defined('WEBSOCKET_OPCODE_CLOSE') && (int)$frame->opcode === \WEBSOCKET_OPCODE_CLOSE) {
+				Logger::info('[Milky] 收到关闭帧，退出 WS 循环');
+				break;
+			}
 			if ((int)$frame->opcode === \WEBSOCKET_OPCODE_PING) continue;
 			$data = json_decode((string)$frame->data, true);
 			if (is_array($data)) {
@@ -289,7 +297,7 @@ class EventClient {
 		$deadline = time() + 90; // 90 秒无数据视为超时
 		while (self::$sseRunning) {
 			$chunk = $client->recv(1.0);
-			if ($chunk === false || $chunk === null) {
+			if ($chunk === false || $chunk === null || $chunk === '') {
 				$err = (int)$client->errCode;
 				// 110=ETIMEDOUT：1 秒没数据是正常等待，只有超过 90 秒才重连
 				if ($err === self::readTimeoutCode()) {
@@ -304,6 +312,11 @@ class EventClient {
 					Logger::warning('[Milky] SSE 连接关闭 | errCode=' . $err);
 					break;
 				}
+				// 空串且已无有效负载时避免 0 延迟死循环与无意义刷新 deadline
+				if (time() > $deadline) {
+					break;
+				}
+				Coroutine::sleep(0.05);
 				continue;
 			}
 			if ($chunk instanceof \Swoole\WebSocket\Frame) {

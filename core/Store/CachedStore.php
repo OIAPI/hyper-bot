@@ -12,7 +12,8 @@ namespace Core\Store;
  */
 final class CachedStore implements Store
 {
-    private bool $cacheOk = true;
+    private const RETRY_COOLDOWN = 30;
+    private int $cacheDownUntil = 0;
 
     public function __construct(
         private readonly Store $primary,
@@ -20,46 +21,54 @@ final class CachedStore implements Store
         private readonly int $ttl = 30,
     ) {}
 
+    private function cacheAvailable(): bool
+    {
+        return $this->cacheDownUntil === 0 || time() >= $this->cacheDownUntil;
+    }
+
     private function cacheGet(string $key): mixed
     {
-        if (!$this->cacheOk) {
+        if (!$this->cacheAvailable()) {
             return null;
         }
         try {
             $cached = $this->cache->get($key);
+            $this->cacheDownUntil = 0;
             if (is_array($cached) && array_key_exists('v', $cached)) {
                 return $cached['v'];
             }
             return null;
         } catch (\Throwable $e) {
-            $this->cacheOk = false;
-            \Utils\Logger::warning('[store] Redis 缓存读失败，本次进程降级为直读持久层：' . $e->getMessage());
+            $this->cacheDownUntil = time() + self::RETRY_COOLDOWN;
+            \Utils\Logger::warning('[store] Redis 缓存读失败，暂降级为直读持久层（' . self::RETRY_COOLDOWN . 's 后重试）：' . $e->getMessage());
             return null;
         }
     }
 
     private function cacheSet(string $key, mixed $value, int $ttl = 0): void
     {
-        if (!$this->cacheOk) {
+        if (!$this->cacheAvailable()) {
             return;
         }
         try {
             $this->cache->set($key, ['v' => $value], $ttl > 0 ? $ttl : $this->ttl);
+            $this->cacheDownUntil = 0;
         } catch (\Throwable $e) {
-            $this->cacheOk = false;
-            \Utils\Logger::warning('[store] Redis 缓存写失败，本次进程降级为直读持久层：' . $e->getMessage());
+            $this->cacheDownUntil = time() + self::RETRY_COOLDOWN;
+            \Utils\Logger::warning('[store] Redis 缓存写失败，暂降级为直读持久层（' . self::RETRY_COOLDOWN . 's 后重试）：' . $e->getMessage());
         }
     }
 
     private function cacheDel(string $key): void
     {
-        if (!$this->cacheOk) {
+        if (!$this->cacheAvailable()) {
             return;
         }
         try {
             $this->cache->del($key);
+            $this->cacheDownUntil = 0;
         } catch (\Throwable) {
-            $this->cacheOk = false;
+            $this->cacheDownUntil = time() + self::RETRY_COOLDOWN;
         }
     }
 

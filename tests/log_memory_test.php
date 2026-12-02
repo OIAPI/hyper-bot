@@ -10,7 +10,7 @@ declare(strict_types=1);
  *
  * 这里用 20MB 文件压测，要求峰值增量远小于文件大小。
  */
-$root = '/storage/emulated/0/model/hyper.lkaa.top';
+$root = dirname(__DIR__);
 require $root . '/Include.php';
 
 use Core\Log\FileHandler;

@@ -1,6 +1,6 @@
 name: dev-build
 
-# dev 分支只做编译验证，不打包、不打 tag、不发 Release。
+# dev 分支验证：编译前端 + 运行全量 PHP 自检脚本；不打包、不打 tag、不发 Release。
 # 发布仍然走 release.yml：main + v<版本> tag。
 on:
   push:
@@ -35,3 +35,53 @@ jobs:
           npm run build
           test -f ../public/webui/index.html
           echo "dev 编译通过（不生成发布包）"
+
+  php-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, curl, json, zip, openssl, pdo_sqlite, pdo_mysql, pdo_pgsql, sodium
+          tools: composer
+
+      - name: Install composer deps
+        run: |
+          # composer.lock 里的 dist 地址可能是国内镜像，Actions 机器按 composer.json 解析更稳
+          rm -f composer.lock
+          composer install --no-dev --optimize-autoloader --no-interaction --no-progress --ignore-platform-reqs
+
+      - name: Prepare runtime dirs
+        run: mkdir -p runtime/log runtime/message runtime/store runtime/webui runtime/github runtime/schedule runtime/update
+
+      - name: Run PHP test suite
+        run: |
+          set -e
+          passed=0
+          failed=0
+          run_one() {
+            local file="$1"
+            echo "=== $file ==="
+            if php "$file"; then
+              passed=$((passed + 1))
+            else
+              echo "::error::Test failed: $file"
+              failed=$((failed + 1))
+            fi
+          }
+          for f in tests/*_test.php; do
+            run_one "$f"
+          done
+          for f in tests/protocol_test.php tests/qqbot_sign.php tests/event_flow.php tests/local.php tests/milky_actions.php tests/adapters.php tests/outbound_test.php tests/outbound_gaps.php; do
+            if [ -f "$f" ]; then
+              run_one "$f"
+            fi
+          done
+          echo "Total test scripts: passed=$passed failed=$failed"
+          [ "$failed" -eq 0 ]

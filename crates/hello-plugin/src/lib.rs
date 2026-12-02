@@ -52,7 +52,7 @@ fn apply(hyper: &mut Hyper) {
     hyper.command_with(
         "hello",
         "打个招呼",
-        serde_json::json!({"cooldown_ms": 3000}),
+        serde_json::json!({"cooldown_ms": 3000, "permission": "owner"}),
         move |session| {
             let name = session.stripped_content();
             let name = if name.is_empty() {

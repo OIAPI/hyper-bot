@@ -20,7 +20,7 @@ Rust 主程序（Laravel Rust / Axum + Tokio）只负责「生命周期 + 事件
 hyper-bot/
 ├── Cargo.toml
 ├── .env                         # APP_* / DB_* / HYPER_*
-├── runtime/                     # 运行时数据（升级永不覆盖）
+├── data/                     # 运行时数据（升级永不覆盖）
 │   ├── plugins/<id>/            # 已安装插件（plugin.toml + 入口）
 │   ├── logs/hyper.jsonl         # 结构化日志
 │   ├── update/                  # 更新下载与解压暂存
@@ -49,7 +49,7 @@ hyper-bot/
 
 ## 3. 插件协议（JSON-RPC 2.0，逐行）
 
-### 3.1 清单 `runtime/plugins/<id>/plugin.toml`
+### 3.1 清单 `data/plugins/<id>/plugin.toml`
 
 ```toml
 id = "echo"
@@ -116,7 +116,7 @@ export_plugin!(apply);
   `hyper.http_get`、`hyper.http_post_json`、`hyper.interval`、`hyper.config::<T>()`、
   `hyper.config_schema(json!({...}))`；
 - 命令选项：`cooldown_ms` 已生效；`permission` / 参数 schema 后续接入；
-- 插件配置：`runtime/plugins/<id>/config.json` 会以 `HYPER_PLUGIN_CONFIG` 传给 worker；
+- 插件配置：`data/plugins/<id>/config.json` 会以 `HYPER_PLUGIN_CONFIG` 传给 worker；
 - Satori 事件在主程序侧转换为扁平 Session（platform/self_id/channel_id/guild_id/
   user_id/user_name/message_id/content/is_direct）。
 
@@ -190,13 +190,13 @@ hyper bot:run            # 前台跑机器人（插件 + Satori）
 hyper                    # 默认：HTTP 服务 + WebUI + 机器人
 ```
 
-插件安装目标为 `runtime/plugins/<id>/`；旧的 `help.php` 安装命令将改为调用同一套安装逻辑（Phase 2）。
+插件安装目标为 `data/plugins/<id>/`；旧的 `help.php` 安装命令将改为调用同一套安装逻辑（Phase 2）。
 
 ---
 
 ## 7. 数据库
 
-默认 SQLite（`runtime/database.sqlite`），`Cargo.toml` 切 feature 可换 MySQL/PgSQL。
+默认 SQLite（`data/database.sqlite`），`Cargo.toml` 切 feature 可换 MySQL/PgSQL。
 
 表：
 

@@ -56,6 +56,9 @@ pub struct Session {
     pub is_direct: bool,
     #[serde(default)]
     pub user_name: String,
+    /// owner / admin / member
+    #[serde(default)]
+    pub role: String,
 }
 
 impl Session {

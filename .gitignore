@@ -13,5 +13,5 @@
 /.cargo/config.local.toml
 
 # Runtime data (never committed)
-/runtime
+/data
 /storage/app/*.sqlite

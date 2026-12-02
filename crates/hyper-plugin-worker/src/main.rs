@@ -126,6 +126,16 @@ fn run_commands(
             continue;
         };
 
+        if let Some(required) = command.options.get("permission").and_then(|value| value.as_str()) {
+            let role = session
+                .get("role")
+                .and_then(|role| role.as_str())
+                .unwrap_or("member");
+            if !role_allows(role, required) {
+                continue;
+            }
+        }
+
         let cooldown = command
             .options
             .get("cooldown_ms")
@@ -155,6 +165,17 @@ fn run_commands(
     }
 
     false
+}
+
+fn role_allows(role: &str, required: &str) -> bool {
+    let rank = |role: &str| match role {
+        "owner" => 3,
+        "admin" => 2,
+        "member" => 1,
+        _ => 0,
+    };
+
+    rank(role) >= rank(required)
 }
 
 fn match_command(content: &str, name: &str) -> Option<String> {

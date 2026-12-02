@@ -8,14 +8,16 @@ use super::plugin::PluginHost;
 pub struct BotRuntime {
     pub log: HyperLog,
     pub plugins: Arc<PluginHost>,
+    owners: Vec<String>,
     started: Arc<AtomicBool>,
 }
 
 impl BotRuntime {
-    pub fn new(log: HyperLog, plugins: Arc<PluginHost>) -> Self {
+    pub fn new(log: HyperLog, plugins: Arc<PluginHost>, owners: Vec<String>) -> Self {
         Self {
             log,
             plugins,
+            owners,
             started: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -103,6 +105,7 @@ impl BotRuntime {
         if let Some(mut events) = self.plugins.take_events().await {
             let plugins = self.plugins.clone();
             let log = self.log.clone();
+            let owners = self.owners.clone();
             let _ = laravel::task::spawn(async move {
                 while let Some(event) = events.recv().await {
                     let kind = event
@@ -112,7 +115,7 @@ impl BotRuntime {
                         .unwrap_or("unknown");
                     log.debug("runtime", &format!("event from {}: {kind}", event.plugin_id))
                         .await;
-                    let session = Self::satori_session(&event.event);
+                    let session = Self::satori_session(&event.event, &owners);
                     plugins.broadcast_event(&event.plugin_id, session).await;
                 }
             });
@@ -124,11 +127,20 @@ impl BotRuntime {
     }
 
     /// Satori 事件 -> 插件 Session（扁平字段）。
-    fn satori_session(event: &serde_json::Value) -> serde_json::Value {
+    fn satori_session(event: &serde_json::Value, owners: &[String]) -> serde_json::Value {
         let login = event.get("login");
         let channel = event.get("channel");
         let user = event.get("user");
         let message = event.get("message");
+        let user_id = user
+            .and_then(|user| user.get("id"))
+            .and_then(|id| id.as_str())
+            .unwrap_or("");
+        let role = if owners.iter().any(|owner| owner == user_id) {
+            "owner"
+        } else {
+            "member"
+        };
 
         serde_json::json!({
             "platform": login
@@ -149,10 +161,8 @@ impl BotRuntime {
                 .and_then(|guild| guild.get("id"))
                 .and_then(|id| id.as_str())
                 .unwrap_or(""),
-            "user_id": user
-                .and_then(|user| user.get("id"))
-                .and_then(|id| id.as_str())
-                .unwrap_or(""),
+            "user_id": user_id,
+            "role": role,
             "user_name": user
                 .and_then(|user| user.get("name"))
                 .and_then(|name| name.as_str())
@@ -187,6 +197,7 @@ impl BotRuntime {
                     "user_id": user_id,
                     "content": content,
                     "is_direct": true,
+                    "role": "owner",
                 }),
             )
             .await;

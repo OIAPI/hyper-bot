@@ -32,10 +32,11 @@ pub fn configure() -> ApplicationBuilder {
             });
 
             services.singleton(async |app| {
+                let config = app.config().section::<Hyper>();
                 let log: Arc<HyperLog> = app.resolve::<HyperLog>().await?;
                 let plugins: Arc<PluginHost> = app.resolve::<PluginHost>().await?;
 
-                Ok(BotRuntime::new((*log).clone(), plugins))
+                Ok(BotRuntime::new((*log).clone(), plugins, config.owner_ids()))
             });
         })
         .with_routing(|routing, _| {

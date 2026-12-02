@@ -13,9 +13,23 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 #[tokio::main]
 async fn main() {
-    let endpoint = std::env::var("HYPER_SATORI_ENDPOINT").unwrap_or_default();
-    let token = std::env::var("HYPER_SATORI_TOKEN").unwrap_or_default();
-    let platform = std::env::var("HYPER_SATORI_PLATFORM").unwrap_or_else(|_| "qq".to_string());
+    let plugin_config: serde_json::Value = std::env::var("HYPER_PLUGIN_CONFIG")
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+
+    let pick = |key: &str, env: &str| -> Option<String> {
+        plugin_config
+            .get(key)
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| std::env::var(env).ok().filter(|value| !value.trim().is_empty()))
+    };
+
+    let endpoint = pick("endpoint", "HYPER_SATORI_ENDPOINT").unwrap_or_default();
+    let token = pick("token", "HYPER_SATORI_TOKEN").unwrap_or_default();
+    let platform = pick("platform", "HYPER_SATORI_PLATFORM").unwrap_or_else(|| "qq".to_string());
 
     if endpoint.trim().is_empty() {
         eprintln!("satori-plugin: HYPER_SATORI_ENDPOINT is empty");

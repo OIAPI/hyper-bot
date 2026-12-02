@@ -11,7 +11,8 @@ pub struct Hyper {
     #[env("HYPER_LOG_FILE", default = "data/logs/hyper.jsonl")]
     pub log_file: String,
 
-    #[env("HYPER_DEFAULT_PROTOCOL", default = "satori")]
+    /// 仅用于 doctor 展示；协议是否启用由各协议插件自己决定。
+    #[env("HYPER_DEFAULT_PROTOCOL", default = "")]
     pub default_protocol: String,
 
     #[env("HYPER_SATORI_ENDPOINT")]

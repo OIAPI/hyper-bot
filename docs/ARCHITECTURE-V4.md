@@ -127,7 +127,22 @@ export_plugin!(apply);
 - 回调通过宿主提供的缓冲区返回 JSON（避免跨分配器释放）；
 - 动作类型：`{"type":"reply","content":"..."}` / `{"type":"send","channel_id":"...","content":"..."}`，主程序补全会话并交给协议插件发送。
 
-### 3.5 热重载 / 软重启
+### 3.5 内置协议插件（默认关闭）
+
+Satori、OneBot v11、Milky 都以协议插件形式内置：
+
+| 插件 | protocol | 默认 | 配置 |
+|---|---|---|---|
+| satori | satori | 关闭 | endpoint / token / platform |
+| onebot | onebot | 关闭 | ws_url / http_url / token |
+| milky | milky | 关闭 | ws_url / http_url / token |
+
+- 首次启动会把 manifest/run.sh/config.json 写入 data/plugins/<id>/，已存在则不覆盖；
+- 开启方式：WebUI 插件页「启用」，或 cargo run -- plugin:enable satori|onebot|milky；
+- 协议插件都把事件转换成 Satori 事件格式，扩展插件无需关心底层协议；
+- 同一时间建议只启用一个协议插件（发送动作默认路由到当前运行的协议插件）。
+
+## 3.6 热重载 / 软重启
 
 - `plugin:reload <id>`：停止该插件进程 → 重新拉起（主程序不动）；
 - `plugin:reload`：全部插件重载；

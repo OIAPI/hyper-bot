@@ -97,6 +97,8 @@ impl PluginHost {
     pub async fn new(dir: impl AsRef<Path>, log: HyperLog) -> laravel::Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         tokio::fs::create_dir_all(&dir).await?;
+        Self::ensure_builtin(&dir);
+
         let (events_tx, events_rx) = mpsc::channel(1024);
         let (actions_tx, actions_rx) = mpsc::channel(1024);
         let enabled_overrides = Self::load_state(&dir);
@@ -121,6 +123,63 @@ impl PluginHost {
 
     pub fn dir(&self) -> &PathBuf {
         &self.dir
+    }
+
+    /// 首次启动时写入内置协议插件（Satori 默认开启，OneBot/Milky 默认关闭）。
+    /// 已存在的 plugin.toml 不覆盖，避免丢掉用户配置。
+    fn ensure_builtin(dir: &Path) {
+        let builtins = [
+            ("satori", "Satori Protocol", "satori", "satori-plugin"),
+            ("onebot", "OneBot v11", "onebot", "onebot-plugin"),
+            ("milky", "Milky", "milky", "milky-plugin"),
+        ];
+
+        for (id, name, protocol, binary) in builtins {
+            let plugin_dir = dir.join(id);
+            let manifest_path = plugin_dir.join("plugin.toml");
+            if manifest_path.exists() {
+                continue;
+            }
+
+            if let Err(error) = std::fs::create_dir_all(&plugin_dir) {
+                tracing::warn!(id, error = %error, "create builtin plugin dir failed");
+                continue;
+            }
+
+            let manifest = format!(
+                "id = {id:?}\nname = {name:?}\nversion = \"0.1.0\"\ndescription = \"builtin {protocol} protocol plugin\"\nkind = \"protocol\"\nprotocol = {protocol:?}\nentry = [\"bash\", \"run.sh\"]\nenabled = false\nauto_start = false\n"
+            );
+            let _ = std::fs::write(&manifest_path, manifest);
+
+            let config_path = plugin_dir.join("config.json");
+            if !config_path.exists() {
+                let defaults = match id {
+                    "satori" => serde_json::json!({"endpoint": "", "token": "", "platform": "qq"}),
+                    "onebot" => serde_json::json!({
+                        "ws_url": "ws://127.0.0.1:3001",
+                        "http_url": "http://127.0.0.1:3000",
+                        "token": ""
+                    }),
+                    _ => serde_json::json!({
+                        "ws_url": "ws://127.0.0.1:3010",
+                        "http_url": "http://127.0.0.1:3010",
+                        "token": ""
+                    }),
+                };
+                let _ = std::fs::write(
+                    &config_path,
+                    serde_json::to_string_pretty(&defaults).unwrap_or_default(),
+                );
+            }
+
+            let script = format!("#!/usr/bin/env bash\nset -e\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nBIN=\"$DIR\"\nif [ -n \"$HYPER_BIN_DIR\" ]; then BIN=\"$HYPER_BIN_DIR\"; fi\nexec \"$BIN/{binary}\"\n");
+            let run_path = plugin_dir.join("run.sh");
+            let _ = std::fs::write(&run_path, script);
+            let _ = std::fs::set_permissions(
+                &run_path,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            );
+        }
     }
 
     fn state_path(&self) -> PathBuf {
@@ -317,6 +376,12 @@ impl PluginHost {
         if let Ok(config) = std::fs::read_to_string(&config_path) {
             command.env("HYPER_PLUGIN_CONFIG", config);
         }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(parent) = exe.parent()
+        {
+            command.env("HYPER_BIN_DIR", parent);
+        }
+
         command
             .args(&args)
             .current_dir(&directory)

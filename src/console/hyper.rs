@@ -129,6 +129,32 @@ pub async fn plugin_reload(
     Ok(())
 }
 
+/// Enable a plugin and start it.
+#[command("plugin:enable")]
+pub async fn plugin_enable(
+    id: String,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    plugins.set_enabled(&id, true).await?;
+    console.success(format!("插件 {id} 已启用"));
+
+    Ok(())
+}
+
+/// Disable a plugin and stop it.
+#[command("plugin:disable")]
+pub async fn plugin_disable(
+    id: String,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    plugins.set_enabled(&id, false).await?;
+    console.success(format!("插件 {id} 已停用"));
+
+    Ok(())
+}
+
 /// Start a stopped plugin.
 #[command("plugin:start")]
 pub async fn plugin_start(
@@ -278,7 +304,12 @@ pub async fn doctor(console: &mut Console) -> laravel::Result<()> {
     let config = &hyper;
 
     console.line(format!("hyper-bot {}", env!("CARGO_PKG_VERSION")));
-    console.line(format!("default protocol: {}", config.default_protocol));
+    let default_protocol = if config.default_protocol.is_empty() {
+        "(none; enable a protocol plugin)"
+    } else {
+        config.default_protocol.as_str()
+    };
+    console.line(format!("default protocol: {default_protocol}"));
     console.line(format!("data dir: {}", config.data_dir));
     console.line(format!("plugins dir: {}", config.plugins_dir));
     console.line(format!("log file: {}", config.log_file));

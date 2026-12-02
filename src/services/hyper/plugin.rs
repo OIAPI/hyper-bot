@@ -132,6 +132,7 @@ impl PluginHost {
             ("satori", "Satori Protocol", "satori", "satori-plugin"),
             ("onebot", "OneBot v11", "onebot", "onebot-plugin"),
             ("milky", "Milky", "milky", "milky-plugin"),
+            ("qqbot", "QQ 官方机器人", "qqbot", "qqbot-plugin"),
         ];
 
         for (id, name, protocol, binary) in builtins {
@@ -160,10 +161,18 @@ impl PluginHost {
                         "http_url": "http://127.0.0.1:3000",
                         "token": ""
                     }),
-                    _ => serde_json::json!({
+                    "milky" => serde_json::json!({
                         "ws_url": "ws://127.0.0.1:3010",
                         "http_url": "http://127.0.0.1:3010",
                         "token": ""
+                    }),
+                    _ => serde_json::json!({
+                        "app_id": "",
+                        "secret": "",
+                        "mode": "ws",
+                        "webhook_port": 8080,
+                        "intents": 33554432,
+                        "api_base": "https://api.bot.qq.com"
                     }),
                 };
                 let _ = std::fs::write(

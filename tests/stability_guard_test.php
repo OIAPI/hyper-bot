@@ -105,11 +105,23 @@ try {
     $check('PdoStore 识别 PgSQL 57P01 断线', $lostRef->invoke($pdo, $pgErr) === true);
 
     // 4. EventLog：ztrim 节流（不必每次写入都触发全量裁剪）
-    $spyStore = new class extends MemoryStore {
+    $spyStore = new class implements Store {
         public int $trimCalls = 0;
+        private MemoryStore $inner;
+        public function __construct() { $this->inner = new MemoryStore(); }
+        public function get(string $key): mixed { return $this->inner->get($key); }
+        public function set(string $key, mixed $value, int $ttl = 0): bool { return $this->inner->set($key, $value, $ttl); }
+        public function del(string ...$keys): int { return $this->inner->del(...$keys); }
+        public function has(string $key): bool { return $this->inner->has($key); }
+        public function keys(string $prefix = '*'): array { return $this->inner->keys($prefix); }
+        public function incr(string $key, int $by = 1): int { return $this->inner->incr($key, $by); }
+        public function zadd(string $key, float $score, string $member): bool { return $this->inner->zadd($key, $score, $member); }
+        public function zrange(string $key, int $start, int $stop, bool $rev = false): array { return $this->inner->zrange($key, $start, $stop, $rev); }
+        public function zrem(string $key, string ...$members): int { return $this->inner->zrem($key, ...$members); }
+        public function zcard(string $key): int { return $this->inner->zcard($key); }
         public function ztrim(string $key, int $keep): int {
             $this->trimCalls++;
-            return parent::ztrim($key, $keep);
+            return $this->inner->ztrim($key, $keep);
         }
     };
     $trimProp = new ReflectionProperty(EventLog::class, 'writesSinceTrim');

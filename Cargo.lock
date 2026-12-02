@@ -1477,6 +1477,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
+name = "idea-plugin"
+version = "0.1.0"
+dependencies = [
+ "hyper-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

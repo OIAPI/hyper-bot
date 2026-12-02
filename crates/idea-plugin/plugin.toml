@@ -1,0 +1,9 @@
+id = "idea"
+name = "Idea 杂项"
+version = "0.1.0"
+description = "报时、运行时间、系统状态、性别鉴定、发图、Linux 命令搜索"
+kind = "extension"
+entry = ["libidea_plugin.so"]
+enabled = true
+auto_start = true
+hooks = ["bot/message"]

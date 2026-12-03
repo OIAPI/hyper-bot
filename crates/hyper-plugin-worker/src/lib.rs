@@ -304,6 +304,10 @@ extern "C" fn host_register_config(ctx: *mut c_void, schema: *const c_char) {
 }
 
 extern "C" fn host_register_help(_ctx: *mut c_void, text: *const c_char) {
+    // 只在插件目录（有 plugin.toml）写 help.txt，避免手工测试污染当前目录。
+    if !std::path::Path::new("plugin.toml").exists() {
+        return;
+    }
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy().to_string();
     let _ = std::fs::write("help.txt", text);
 }

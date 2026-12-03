@@ -96,6 +96,7 @@ cargo run -- bot:run                # 前台运行机器人
 - [写自己的插件](docs/PLUGINS.md)
 - [协议配置（Satori/OneBot/Milky/QQ）](docs/PROTOCOLS.md)
 - [QQ 官方机器人配置](docs/QQ-BOT.md)
+- [用户消息参数解析](docs/ARGS.md)
 - [资源边界与稳定性](docs/RESOURCES.md)
 - [架构说明](docs/ARCHITECTURE-V4.md)
 

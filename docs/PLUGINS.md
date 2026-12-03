@@ -113,6 +113,21 @@ hyper.command_with(
 - cooldown_ms：命令冷却；
 - 命令参数在 session.stripped_content() 里。
 
+## 参数解析
+
+不要手写 split/flag 解析，直接用 SDK：
+
+~~~rust
+use hyper_plugin_sdk::args::Parser;
+
+let parser = Parser::new("my")
+    .flag("random", Some('r'), "随机")
+    .string("content", Some('c'), "内容")
+    .positional("format");
+~~~
+
+详见 [ARGS.md](ARGS.md)。
+
 ## 配置
 
 ~~~rust

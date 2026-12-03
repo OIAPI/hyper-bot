@@ -4,6 +4,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
 
+pub mod args;
 pub mod elements;
 
 pub const ABI_VERSION: u32 = 2;

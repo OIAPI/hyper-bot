@@ -465,51 +465,106 @@ pub async fn update_check(console: &mut Console) -> laravel::Result<()> {
 
 /// Download and stage the latest release archive.
 #[command("update:apply")]
-pub async fn update_apply(console: &mut Console) -> laravel::Result<()> {
-    let release = fetch_latest_release().await?;
-    let tag = release["tag_name"].as_str().unwrap_or("unknown").to_string();
-    let assets = release["assets"].as_array().cloned().unwrap_or_default();
+pub async fn update_apply(
+    #[arg(long)] from: Option<String>,
+    #[arg(long)] restart: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let (tag, extract) = if let Some(directory) = from {
+        ("local".to_string(), PathBuf::from(directory))
+    } else {
+        let release = fetch_latest_release().await?;
+        let tag = release["tag_name"].as_str().unwrap_or("unknown").to_string();
+        let assets = release["assets"].as_array().cloned().unwrap_or_default();
 
-    let Some(asset) = assets.iter().find(|asset| {
-        asset["name"]
-            .as_str()
-            .map(|name| name.ends_with(".zip"))
-            .unwrap_or(false)
-    }) else {
-        console.error("该发布没有 zip 产物");
+        let Some(asset) = assets.iter().find(|asset| {
+            asset["name"]
+                .as_str()
+                .map(|name| name.ends_with(".zip"))
+                .unwrap_or(false)
+        }) else {
+            console.error("该发布没有 zip 产物");
+            return Ok(());
+        };
+
+        let name = asset["name"].as_str().unwrap_or("release.zip");
+        let url = asset["browser_download_url"].as_str().unwrap_or_default().to_string();
+        let config = laravel::config();
+        let hyper = config.section::<Hyper>();
+        let stage = PathBuf::from(&hyper.data_dir).join("update").join(&tag);
+
+        tokio::fs::create_dir_all(&stage).await?;
+
+        console.info(format!("下载 {name} ..."));
+        let response = client::get(url).header("User-Agent", "hyper-bot").await?;
+        if response.failed() {
+            console.error(format!("下载失败：HTTP {}", response.status()));
+            return Ok(());
+        }
+
+        let archive = stage.join(name);
+        tokio::fs::write(&archive, response.bytes()).await?;
+        console.success(format!("已下载到 {}", archive.display()));
+
+        let extract = stage.join("extract");
+        let extract_text = extract.display().to_string();
+        let archive_text = archive.display().to_string();
+        process::run(["unzip", "-q", archive_text.as_str(), "-d", extract_text.as_str()])
+            .await?
+            .ensure_successful()?;
+
+        console.success(format!("已解压到 {}", extract.display()));
+        (tag, extract)
+    };
+
+    let candidates = [
+        extract.join("hyper-bot"),
+        extract.join("dist").join("hyper-bot"),
+        extract.join("target/release").join("hyper-bot"),
+    ];
+    let Some(new_binary) = candidates.into_iter().find(|path| path.is_file()) else {
+        console.error(format!("{} 里找不到 hyper-bot", extract.display()));
         return Ok(());
     };
 
-    let name = asset["name"].as_str().unwrap_or("release.zip");
-    let url = asset["browser_download_url"].as_str().unwrap_or_default().to_string();
-    let config = laravel::config();
-    let hyper = config.section::<Hyper>();
-    let stage = PathBuf::from(&hyper.data_dir).join("update").join(&tag);
+    let current = std::env::current_exe()?;
+    let backup = current.with_file_name(format!("hyper-bot.bak-{tag}"));
+    std::fs::copy(&current, &backup)?;
 
-    tokio::fs::create_dir_all(&stage).await?;
+    let temporary = current.with_file_name("hyper-bot.new");
+    std::fs::copy(&new_binary, &temporary)?;
+    std::fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    std::fs::rename(&temporary, &current)?;
 
-    console.info(format!("下载 {name} ..."));
-    let response = client::get(url).header("User-Agent", "hyper-bot").await?;
-    if response.failed() {
-        console.error(format!("下载失败：HTTP {}", response.status()));
-        return Ok(());
+    // 同步内置 .so（如果发布包带了）。
+    let builtin = extract.join("builtin-plugins");
+    if builtin.is_dir()
+        && let Some(parent) = current.parent()
+    {
+        let _ = copy_dir(&builtin, &parent.join("builtin-plugins"));
     }
 
-    let archive = stage.join(name);
-    tokio::fs::write(&archive, response.bytes()).await?;
-    console.success(format!("已下载到 {}", archive.display()));
+    console.success(format!("已更新 {}（备份：{}）", current.display(), backup.display()));
 
-    let extract = stage.join("extract");
-    let extract_text = extract.display().to_string();
-    let archive_text = archive.display().to_string();
-    process::run(["unzip", "-q", archive_text.as_str(), "-d", extract_text.as_str()])
-        .await?
-        .ensure_successful()?;
-
-    console.success(format!("已解压到 {}", extract.display()));
-    console.warn("替换程序文件与重启由下一步完成；当前运行时不会被覆盖");
+    if restart {
+        let script = format!("sleep 2; exec {}", shell_quote(&current.display().to_string()));
+        let _ = std::process::Command::new("sh")
+            .args(["-c", script.as_str()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        console.info("已触发重启（当前进程即将退出）");
+        std::process::exit(0);
+    } else {
+        console.line("请手动重启进程（或加 --restart）。");
+    }
 
     Ok(())
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// Tail the structured hyper log file.

@@ -138,6 +138,33 @@ impl Hyper {
         self.register_hook("bot/message", handler);
     }
 
+    /// 直接内容精确触发：用户发 "你好" 就回复。
+    /// 回复支持 {user_name} {user_id} {channel_id} {content} 占位符。
+    pub fn on_text(&mut self, text: &str, reply: &str) {
+        let text = text.to_string();
+        let reply = reply.to_string();
+        self.on_message(move |session| {
+            if session.stripped_content() == text.as_str() {
+                Some(reply_action(render_template(&reply, session)))
+            } else {
+                None
+            }
+        });
+    }
+
+    /// 直接内容包含触发（例如消息里出现 "你好"）。
+    pub fn on_text_contains(&mut self, text: &str, reply: &str) {
+        let text = text.to_string();
+        let reply = reply.to_string();
+        self.on_message(move |session| {
+            if session.stripped_content().contains(&text) {
+                Some(reply_action(render_template(&reply, session)))
+            } else {
+                None
+            }
+        });
+    }
+
     /// 注册通用事件钩子（notice/request/meta 等）。
     pub fn on_event<F>(&mut self, handler: F)
     where
@@ -351,6 +378,18 @@ impl Storage {
     pub fn del(&self, key: &str) -> bool {
         std::fs::remove_file(self.path(key)).is_ok()
     }
+}
+
+fn reply_action(text: String) -> String {
+    serde_json::json!({"type": "reply", "content": text}).to_string()
+}
+
+fn render_template(template: &str, session: &Session) -> String {
+    template
+        .replace("{user_name}", session.user_name())
+        .replace("{user_id}", &session.user_id)
+        .replace("{channel_id}", &session.channel_id)
+        .replace("{content}", session.stripped_content())
 }
 
 extern "C" fn trampoline<F>(user: *mut c_void, payload: *const c_char, out: *mut c_char, out_cap: usize) -> usize

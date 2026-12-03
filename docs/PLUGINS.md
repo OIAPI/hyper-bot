@@ -53,6 +53,22 @@ auto_start = true
 hooks = ["bot/message"]
 ~~~
 
+## 直接内容触发
+
+不需要命令前缀，用户发什么就触发：
+
+~~~rust
+fn apply(hyper: &mut Hyper) {
+    hyper.on_text("你好", "你好呀，{user_name}");
+    hyper.on_text_contains("天气", "今天天气不错");
+}
+~~~
+
+- on_text：完全匹配 stripped_content；
+- on_text_contains：包含即可；
+- 回复支持 {user_name} {user_id} {channel_id} {content}；
+- 返回 None 时继续交给后续插件。
+
 ## 钩子
 
 | 方法 | 触发 |

@@ -114,7 +114,7 @@ cargo run -- bot:run                # 前台运行机器人
 - 插件间互不拖累：worker 崩溃不影响主程序，并自动退避重启；
 - 统一事件模型：所有协议都转换成 Satori 事件，插件只写一次；
 - 插件配置自动生成 WebUI 表单（JSON Schema 子集）；
-- 命令权限（owner/admin/member）、冷却、正则/占位符；
+- 直接内容触发（on_text / on_text_contains）、命令权限、冷却、正则/占位符；
 - SQLite 默认，MySQL / PostgreSQL 可选；
 - 发布版二进制经 LTO + strip 优化，体积远小于 debug。
 

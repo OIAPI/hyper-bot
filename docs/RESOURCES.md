@@ -117,3 +117,11 @@ hyper.jsonl.3  64 KB
 - 长时间（数天）运行的内存泄漏没有做 72 小时浸泡测试；
 - 外部插件自己的 data/ 和 SQLite 不受日志轮转约束；
 - 插件进程崩溃不会影响主程序，但会丢失该插件当前状态。
+
+## 更新
+
+- update:apply 下载/解压发布包，备份当前二进制后原子替换；
+- 同步 builtin-plugins/；
+- data/、.env 不会被覆盖；
+- --restart 会在替换后 detached 重启；
+- --from <dir> 可用本地目录测试更新。

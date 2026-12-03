@@ -30,6 +30,9 @@ fn apply(hyper: &mut Hyper) {
     });
     let storage = hyper.storage();
 
+    // 直接内容触发：用户发 "你好" 就回复（不需要命令前缀）。
+    hyper.on_text("你好", "你好呀，{user_name}");
+
     hyper.on_message(move |session| {
         if session.stripped_content() == "ping" {
             return Some(r#"{"type":"reply","content":"pong"}"#.to_string());

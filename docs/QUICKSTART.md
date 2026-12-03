@@ -23,11 +23,19 @@ rustc --version
 ~~~bash
 git clone https://github.com/OIAPI/hyper-bot.git
 cd hyper-bot
-cp .env.example .env
-cargo build --release
+cargo build --release  # .env 会自动生成，不用手写
 ~~~
 
 首次编译要几分钟；之后升级只需替换二进制。
+
+## 配置热加载
+
+WebUI 保存设置后，后台每 2 秒检测 .env 变化：
+
+- 自动热加载：认证、主人 ID、日志轮转、插件数量/内存限制、Satori 地址；
+- 需要重启：数据目录、插件目录、数据库连接、日志文件路径。
+
+也可以直接改 .env，效果一样。
 
 ## 第 3 步：初始化
 

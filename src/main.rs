@@ -25,6 +25,9 @@ fn main() -> ExitCode {
         }
     }
 
+    if let Err(error) = app::services::hyper::env_file::ensure_env_file() {
+        eprintln!("生成 .env 失败：{error}");
+    }
     maybe_prompt_admin_secret();
     app::configure().run()
 }

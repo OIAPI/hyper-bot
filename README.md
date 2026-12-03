@@ -22,8 +22,7 @@
 ```bash
 git clone https://github.com/OIAPI/hyper-bot.git
 cd hyper-bot
-cp .env.example .env
-cargo build --release
+cargo build --release  # .env 会在首次启动时自动生成
 ./target/release/hyper-bot key:generate
 ./target/release/hyper-bot migrate
 ```

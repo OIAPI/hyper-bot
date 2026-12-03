@@ -116,6 +116,15 @@ impl HyperLog {
         state.current_size += line.len() as u64;
     }
 
+    /// 热更新轮转参数。
+    pub async fn set_limits(&self, max_bytes: u64, max_files: usize) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        state.max_bytes = max_bytes.max(64 * 1024);
+        state.max_files = max_files.max(1);
+    }
+
     pub async fn debug(&self, channel: &str, message: &str) {
         self.write("debug", channel, message, serde_json::json!({})).await;
     }

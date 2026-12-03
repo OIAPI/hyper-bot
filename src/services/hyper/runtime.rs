@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hyper_plugin_sdk::elements;
 
+use super::env_file;
 use super::log::HyperLog;
 use super::plugin::PluginHost;
 
@@ -33,6 +34,46 @@ impl BotRuntime {
         self.plugins.start_all().await?;
 
         // 每 30 秒按实际 RSS 检查一次插件内存边界。
+        // 每 2 秒检测 .env 变化，热更新认证/主人/日志/内存限制等。
+        let watch_log = self.log.clone();
+        let watch_owners = self.owners.clone();
+        let _ = laravel::task::spawn(async move {
+            let mut last = Self::env_modified();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let current = Self::env_modified();
+                if current.is_none() || current == last {
+                    continue;
+                }
+                last = current;
+
+                let values = env_file::read_env();
+                env_file::apply_hot_env(&values);
+
+                if let Some(owners) = values.get("HYPER_OWNERS")
+                    && let Ok(mut current) = watch_owners.write()
+                {
+                    *current = owners
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|owner| !owner.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+
+                let max_bytes = values
+                    .get("HYPER_LOG_MAX_BYTES")
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(10 * 1024 * 1024);
+                let max_files = values
+                    .get("HYPER_LOG_MAX_FILES")
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(5);
+                watch_log.set_limits(max_bytes, max_files).await;
+                watch_log.info("settings", "检测到 .env 变化，已热加载").await;
+            }
+        });
+
         let monitor_plugins = self.plugins.clone();
         let monitor_log = self.log.clone();
         let _ = laravel::task::spawn(async move {
@@ -231,6 +272,12 @@ impl BotRuntime {
                 .and_then(|kind| kind.as_str())
                 .unwrap_or(""),
         })
+    }
+
+    fn env_modified() -> Option<std::time::SystemTime> {
+        std::fs::metadata(".env")
+            .ok()
+            .and_then(|metadata| metadata.modified().ok())
     }
 
     pub fn set_owners(&self, owners: Vec<String>) {

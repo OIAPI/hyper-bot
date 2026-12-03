@@ -39,7 +39,7 @@ async function save(): Promise<void> {
     const data = (await response.json()) as { ok: boolean; restart_required: string[] };
     restartRequired.value = data.restart_required ?? [];
     notice.value = data.ok
-        ? '已保存。主人 ID 已热更新；其余带 * 的项需要重启后生效。'
+        ? '已保存。认证/主人/日志/内存限制已热加载；目录、数据库等需要重启。'
         : '保存失败';
 }
 
@@ -50,7 +50,7 @@ async function saveRaw(): Promise<void> {
         body: JSON.stringify({ content: rawContent.value }),
     });
     if (response.ok) {
-        rawNotice.value = '已写入 .env，重启后生效。';
+        rawNotice.value = '已写入 .env，热加载项已立即生效；目录/数据库需重启。';
     } else {
         rawNotice.value = '保存失败';
     }
@@ -67,7 +67,7 @@ async function restart(): Promise<void> {
         <header class="flex items-end justify-between">
             <div>
                 <h1 class="text-2xl font-semibold text-zinc-900">设置</h1>
-                <p class="mt-1 text-sm text-zinc-500">修改 .env；插件配置请在插件页编辑（保存后自动重载）</p>
+                <p class="mt-1 text-sm text-zinc-500">修改配置；认证/主人/日志/内存限制会自动热加载，目录/数据库等需要重启</p>
             </div>
             <div class="flex gap-4 text-sm">
                 <a class="text-zinc-600 underline" href="/plugins">插件</a>
@@ -91,8 +91,8 @@ async function restart(): Promise<void> {
             </label>
 
             <p class="text-xs text-zinc-500">
-                带 * 的项保存后需要重启；主人 ID 会立即热更新。
-                认证留空表示不校验（本机自用）；填了用户名/密码或 Token 后 WebUI 和 API 都需要认证。
+                认证 / 主人 ID / 日志轮转 / 插件内存限制会自动热加载；目录、数据库等需要重启。
+                认证留空表示不校验（本机自用）；只填密码时任意用户名即可登录。
             </p>
 
             <div class="flex flex-wrap gap-3">
@@ -104,7 +104,7 @@ async function restart(): Promise<void> {
         <section class="mt-6 rounded-xl border border-zinc-200 p-6">
             <h2 class="text-lg font-semibold text-zinc-900">高级：直接编辑 .env</h2>
             <p class="mt-1 text-xs text-zinc-500">
-                包含 APP_KEY、数据库、缓存等所有配置；保存后需要重启。留空不会覆盖。
+                包含 APP_KEY、数据库、缓存等所有配置；保存后自动尝试热加载，目录/数据库需重启。留空不会覆盖。
             </p>
             <p v-if="rawNotice" class="mt-2 text-sm text-emerald-700">{{ rawNotice }}</p>
             <textarea

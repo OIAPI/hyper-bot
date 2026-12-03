@@ -70,6 +70,9 @@ impl BotRuntime {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(5);
                 watch_log.set_limits(max_bytes, max_files).await;
+                if let Some(level) = values.get("HYPER_LOG_LEVEL") {
+                    watch_log.set_level(level).await;
+                }
                 watch_log.info("settings", "检测到 .env 变化，已热加载").await;
             }
         });
@@ -142,8 +145,15 @@ impl BotRuntime {
                         continue;
                     }
 
+                    let preferred = action
+                        .event
+                        .as_ref()
+                        .and_then(|event| event.get("protocol"))
+                        .and_then(|protocol| protocol.as_str());
+
                     match plugins
-                        .send_to_protocol(
+                        .send_to_protocol_from(
+                            preferred,
                             "send",
                             serde_json::json!({
                                 "channel_id": channel,

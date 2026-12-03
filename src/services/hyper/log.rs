@@ -20,6 +20,17 @@ struct LogState {
     current_size: u64,
     max_bytes: u64,
     max_files: usize,
+    min_level: u8,
+}
+
+fn level_rank(level: &str) -> u8 {
+    match level {
+        "debug" => 0,
+        "info" => 1,
+        "warn" => 2,
+        "error" => 3,
+        _ => 0,
+    }
 }
 
 impl HyperLog {
@@ -41,6 +52,10 @@ impl HyperLog {
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value >= 1)
             .unwrap_or(DEFAULT_MAX_FILES);
+        let min_level = std::env::var("HYPER_LOG_LEVEL")
+            .ok()
+            .map(|level| level_rank(&level))
+            .unwrap_or(0);
 
         Ok(Self {
             path,
@@ -49,6 +64,7 @@ impl HyperLog {
                 current_size,
                 max_bytes,
                 max_files,
+                min_level,
             })),
         })
     }
@@ -82,6 +98,10 @@ impl HyperLog {
             return;
         };
 
+        if level_rank(level) < state.min_level {
+            return;
+        }
+
         if guard.is_none() {
             match OpenOptions::new().create(true).append(true).open(&self.path) {
                 Ok(file) => *guard = Some(file),
@@ -114,6 +134,12 @@ impl HyperLog {
         }
 
         state.current_size += line.len() as u64;
+    }
+
+    pub async fn set_level(&self, level: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.min_level = level_rank(level);
+        }
     }
 
     /// 热更新轮转参数。

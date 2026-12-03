@@ -219,7 +219,7 @@ fn apply(hyper: &mut Hyper) {
         "properties": {
             "api_url": {
                 "type": "string",
-                "default": "http://oiapi.net/api/DriftBottle",
+                "default": "https://oiapi.net/api/DriftBottle",
                 "description": "漂流瓶接口地址"
             }
         }

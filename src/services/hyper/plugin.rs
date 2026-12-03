@@ -710,6 +710,13 @@ impl PluginHost {
     /// 把协议插件上报的事件转发给所有非协议插件。
     pub async fn broadcast_event(&self, origin: &str, event: serde_json::Value) {
         let event_id = self.next_event_id.fetch_add(1, Ordering::SeqCst);
+
+        // 记住事件来自哪个协议插件，回复时优先发回同一个协议端。
+        let mut event = event;
+        if let Some(object) = event.as_object_mut() {
+            object.entry("protocol").or_insert_with(|| serde_json::json!(origin));
+        }
+
         {
             let mut cache = self.event_cache.lock().await;
             cache.insert(event_id, event.clone());
@@ -755,12 +762,31 @@ impl PluginHost {
         method: &str,
         params: serde_json::Value,
     ) -> laravel::Result<serde_json::Value> {
+        self.send_to_protocol_from(None, method, params).await
+    }
+
+    /// 优先发回事件来源的协议插件，找不到再回退到第一个运行中的协议插件。
+    pub async fn send_to_protocol_from(
+        &self,
+        preferred: Option<&str>,
+        method: &str,
+        params: serde_json::Value,
+    ) -> laravel::Result<serde_json::Value> {
         let protocol_id = {
             let running = self.running.lock().await;
-            running
-                .iter()
-                .find(|(_, plugin)| plugin.manifest.kind == "protocol")
-                .map(|(id, _)| id.clone())
+            preferred
+                .and_then(|preferred| {
+                    running
+                        .get(preferred)
+                        .filter(|plugin| plugin.manifest.kind == "protocol")
+                        .map(|_| preferred.to_string())
+                })
+                .or_else(|| {
+                    running
+                        .iter()
+                        .find(|(_, plugin)| plugin.manifest.kind == "protocol")
+                        .map(|(id, _)| id.clone())
+                })
         };
 
         let Some(protocol_id) = protocol_id else {

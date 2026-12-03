@@ -65,6 +65,12 @@ release 实测（单二进制）：主程序约 17 MB，每个 worker 约 7.7 MB
 - 空闲插件自动卸载/按需启动，可降低待机内存，但会丢失事件；
 - release + strip 已做，worker 从 10 MB 降到 7.7 MB。
 
+## 多协议路由
+
+- 每条会话事件会带上来源协议插件 id（protocol 字段）；
+- 回复优先发回来源协议端；
+- 只有来源不在运行时才回退到第一个运行中的协议插件。
+
 ## 崩溃与重启
 
 - 插件进程崩溃后 5 秒内被发现；
@@ -80,6 +86,7 @@ release 实测（单二进制）：主程序约 17 MB，每个 worker 约 7.7 MB
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
+| HYPER_LOG_LEVEL | debug | debug/info/warn/error |
 | HYPER_LOG_MAX_BYTES | 10 MB | 单个文件上限 |
 | HYPER_LOG_MAX_FILES | 5 | 保留文件数 |
 

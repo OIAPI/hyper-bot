@@ -20,6 +20,7 @@ const FIELDS: &[(&str, &str, bool)] = &[
     ("HYPER_ADMIN_USER", "WebUI 用户名（Basic）", false),
     ("HYPER_ADMIN_PASSWORD", "WebUI 密码（Basic）", false),
     ("HYPER_ADMIN_TOKEN", "WebUI Bearer Token", false),
+    ("HYPER_LOG_LEVEL", "日志级别（debug/info/warn/error）", false),
     ("HYPER_LOG_MAX_BYTES", "日志单文件上限（字节）", false),
     ("HYPER_LOG_MAX_FILES", "日志保留文件数", false),
     ("HYPER_MAX_PLUGINS", "插件数量上限", false),

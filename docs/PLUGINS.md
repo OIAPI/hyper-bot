@@ -170,7 +170,31 @@ hyper.help("我的插件（my-plugin）\n触发词：ping");
 
 首行会出现在 help 菜单里，详情用 help my-plugin 查看。
 
-## 编译与安装
+## 编译与安装（推荐）
+
+本地开发直接用：
+
+~~~bash
+cargo run -- plugin:build my-plugin
+~~~
+
+它会：
+
+1. 找到 crates/my-plugin-plugin；
+2. cargo build --release；
+3. 复制 .so 和 plugin.toml 到 data/plugins/<id>/；
+4. 启动或热重载插件。
+
+从 git / zip 安装：
+
+~~~bash
+cargo run -- plugin:install <git-url|dir|zip>
+~~~
+
+原生插件要求目录里已有 .so，或 target/release、target/debug 里有同名 .so；
+否则会提示先运行 plugin:build。
+
+## 手动安装
 
 ~~~bash
 cargo build -p my-plugin-plugin

@@ -91,12 +91,149 @@ pub async fn plugin_install(
         return Ok(());
     }
 
+    // 原生插件需要 .so；源码安装时从 target/release|debug 或源目录里找。
+    let manifest: crate::services::hyper::plugin::PluginManifest =
+        toml::from_str(&std::fs::read_to_string(&manifest_path)?)?;
+
+    if manifest.entry.len() == 1 && manifest.entry[0].ends_with(".so") {
+        let so_target = target.join(&manifest.entry[0]);
+        if !so_target.exists() {
+            let source_dir = Path::new(&source);
+            let candidates = [
+                source_dir.join(&manifest.entry[0]),
+                PathBuf::from("target/release").join(&manifest.entry[0]),
+                PathBuf::from("target/debug").join(&manifest.entry[0]),
+            ];
+
+            if let Some(found) = candidates.iter().find(|path| path.is_file()) {
+                std::fs::copy(found, &so_target)?;
+                console.info(format!("已复制 {}", found.display()));
+            } else {
+                console.error(format!(
+                    "缺少 {}；请先在源码目录运行 plugin:build，或把 .so 放进插件目录",
+                    manifest.entry[0]
+                ));
+                return Ok(());
+            }
+        }
+    }
+
     console.success(format!("已安装到 {}", target.display()));
 
     if !no_start {
         plugins.start(&plugin_id).await?;
         console.success(format!("插件 {plugin_id} 已启动"));
     }
+
+    Ok(())
+}
+
+/// Build a native plugin crate and install/update its .so into data/plugins.
+#[command("plugin:build")]
+pub async fn plugin_build(
+    name: String,
+    #[arg(long)] id: Option<String>,
+    plugins: Inject<PluginHost>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let directory = if Path::new(&name).is_dir() {
+        PathBuf::from(&name)
+    } else {
+        let candidates = [
+            PathBuf::from(format!("crates/{name}-plugin")),
+            PathBuf::from(format!("crates/{name}")),
+        ];
+        match candidates.into_iter().find(|path| path.is_dir()) {
+            Some(path) => path,
+            None => {
+                console.error(format!("找不到插件源码目录：{name}"));
+                return Ok(());
+            }
+        }
+    };
+
+    let manifest_path = directory.join("plugin.toml");
+    let cargo_path = directory.join("Cargo.toml");
+    if !manifest_path.is_file() || !cargo_path.is_file() {
+        console.error(format!("{} 缺少 plugin.toml 或 Cargo.toml", directory.display()));
+        return Ok(());
+    }
+
+    let manifest: crate::services::hyper::plugin::PluginManifest =
+        toml::from_str(&std::fs::read_to_string(&manifest_path)?)?;
+    let plugin_id = id.unwrap_or_else(|| manifest.id.clone());
+
+    let cargo_text = std::fs::read_to_string(&cargo_path)?;
+    let package = toml::from_str::<toml::Value>(&cargo_text)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("package")
+                .and_then(|package| package.get("name"))
+                .and_then(|name| name.as_str())
+                .map(str::to_string)
+        })
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Cargo.toml 缺少 package.name"))?;
+
+    let lib_name = package.replace('-', "_");
+    let default_entry = format!("lib{lib_name}.so");
+    let entry = manifest
+        .entry
+        .first()
+        .filter(|entry| entry.ends_with(".so"))
+        .cloned()
+        .unwrap_or(default_entry.clone());
+
+    console.info(format!("编译 {package}（release）…"));
+
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+
+    if directory.starts_with("crates") {
+        process::run([cargo.as_str(), "build", "--release", "-p", package.as_str()])
+            .await?
+            .ensure_successful()?;
+    } else {
+        let cargo_text = cargo_path.display().to_string();
+        process::run([
+            cargo.as_str(),
+            "build",
+            "--release",
+            "--manifest-path",
+            cargo_text.as_str(),
+        ])
+        .await?
+        .ensure_successful()?;
+    }
+
+    let candidates = [
+        PathBuf::from("target/release").join(&entry),
+        PathBuf::from("target/release").join(&default_entry),
+        directory.join("target/release").join(&default_entry),
+    ];
+    let Some(built) = candidates.into_iter().find(|path| path.is_file()) else {
+        console.error("编译完成但找不到 .so");
+        return Ok(());
+    };
+
+    let target = plugins.dir().join(&plugin_id);
+    std::fs::create_dir_all(&target)?;
+    std::fs::copy(&manifest_path, target.join("plugin.toml"))?;
+    std::fs::copy(&built, target.join(&entry))?;
+
+    console.success(format!("已安装 {} -> {}", built.display(), target.display()));
+
+    let running = plugins
+        .statuses()
+        .await
+        .iter()
+        .any(|status| status.id == plugin_id && status.running);
+
+    if running {
+        plugins.reload(Some(&plugin_id)).await?;
+    } else {
+        plugins.start(&plugin_id).await?;
+    }
+    console.success(format!("插件 {plugin_id} 已启动/重载"));
 
     Ok(())
 }

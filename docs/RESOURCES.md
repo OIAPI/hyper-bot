@@ -65,6 +65,15 @@ release 实测（单二进制）：主程序约 17 MB，每个 worker 约 7.7 MB
 - 空闲插件自动卸载/按需启动，可降低待机内存，但会丢失事件；
 - release + strip 已做，worker 从 10 MB 降到 7.7 MB。
 
+## 崩溃与重启
+
+- 插件进程崩溃后 5 秒内被发现；
+- 自动重启退避：2/4/8/16/30 秒，连续 6 次后停止；
+- 稳定运行 60 秒后重置重启计数；
+- 显式停止（plugin:stop / 停用）不会被自动拉起；
+- WebUI「重启服务」/ POST /api/restart 使用 detached shell 等待 2 秒再 exec，
+  避免端口仍被占用；可用 HYPER_RESTART_CMD 交给 systemd。
+
 ## 日志与磁盘
 
 日志默认按大小轮转：
@@ -99,6 +108,8 @@ hyper.jsonl.3  64 KB
 | 64 MB 总内存上限 | 自动停 4 个，剩余 57 MB |
 | 内置插件卸载 | 拒绝，只能停用 |
 | .so 热重载 | 只重启 worker |
+| 插件崩溃 | 自动退避重启，6 次后停止 |
+| 90 秒持续洪泛（10 插件） | RSS 110.7 -> 111.8 MB，稳定 |
 | CI | Rust/Frontend/Release 全部通过 |
 
 ## 仍有风险

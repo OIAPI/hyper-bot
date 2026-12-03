@@ -110,7 +110,7 @@ cargo run -- bot:run                # 前台运行机器人
 ## 特性
 
 - 原生 Rust 插件：`cdylib`，热重载只重启 worker；
-- 插件间互不拖累：worker 崩溃不影响主程序；
+- 插件间互不拖累：worker 崩溃不影响主程序，并自动退避重启；
 - 统一事件模型：所有协议都转换成 Satori 事件，插件只写一次；
 - 插件配置自动生成 WebUI 表单（JSON Schema 子集）；
 - 命令权限（owner/admin/member）、冷却、正则/占位符；

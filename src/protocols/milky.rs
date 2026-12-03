@@ -308,3 +308,36 @@ pub async fn run() {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_group_message() {
+        let event = json!({
+            "event_type": "message_receive",
+            "self_id": 1,
+            "data": {
+                "message_scene": "group",
+                "peer_id": 2,
+                "sender_id": 3,
+                "message_seq": 4,
+                "segments": [{"type": "text", "data": {"text": "hi"}}],
+                "group_member": {"card": "小明"}
+            }
+        });
+        let satori = satori_event(&event).unwrap();
+        assert_eq!(satori["channel"]["id"], "group:2");
+        assert_eq!(satori["user"]["name"], "小明");
+        assert!(satori["message"]["content"].as_str().unwrap().contains("hi"));
+    }
+
+    #[test]
+    fn builds_mention_and_image_segments() {
+        let segments = to_segments(r#"<message><at id="5"/> hi <img src="https://x/y.png"/></message>"#);
+        assert_eq!(segments[0]["type"], "mention");
+        assert_eq!(segments[1]["data"]["text"], " hi ");
+        assert_eq!(segments[2]["data"]["uri"], "https://x/y.png");
+    }
+}

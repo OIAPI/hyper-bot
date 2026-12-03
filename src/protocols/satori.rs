@@ -243,3 +243,14 @@ fn ws_url(endpoint: &str) -> String {
 
     base
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ws_url_converts_scheme_and_path() {
+        assert_eq!(ws_url("https://example.com"), "wss://example.com/v1/events");
+        assert_eq!(ws_url("http://example.com/v1/events"), "ws://example.com/v1/events");
+    }
+}

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,6 +95,8 @@ pub struct PluginHost {
     enabled_overrides: Arc<std::sync::Mutex<HashMap<String, bool>>>,
     config_schemas: Arc<Mutex<HashMap<String, serde_json::Value>>>,
     ready_waiters: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    stopped: Arc<Mutex<HashSet<String>>>,
+    restart_stats: Arc<Mutex<HashMap<String, (u32, SystemTime)>>>,
 }
 
 impl PluginHost {
@@ -122,6 +124,8 @@ impl PluginHost {
             enabled_overrides: Arc::new(std::sync::Mutex::new(enabled_overrides)),
             config_schemas: Arc::new(Mutex::new(HashMap::new())),
             ready_waiters: Arc::new(Mutex::new(HashMap::new())),
+            stopped: Arc::new(Mutex::new(HashSet::new())),
+            restart_stats: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -407,6 +411,7 @@ impl PluginHost {
             .find(|manifest| manifest.id == id)
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("plugin {id} not found")))?;
 
+        self.stopped.lock().await.remove(id);
         let mut running = self.running.lock().await;
         if running.contains_key(id) {
             return Ok(());
@@ -660,6 +665,7 @@ impl PluginHost {
     }
 
     pub async fn stop(&self, id: &str) -> laravel::Result<()> {
+        self.stopped.lock().await.insert(id.to_string());
         let mut running = self.running.lock().await;
         let Some(mut plugin) = running.remove(id) else {
             return Ok(());
@@ -878,6 +884,60 @@ impl PluginHost {
                 .await;
             let _ = self.stop(&id).await;
         }
+    }
+
+    /// 回收已经退出的子进程，返回崩溃的插件 id。
+    pub async fn reap_dead(&self) -> Vec<String> {
+        let mut running = self.running.lock().await;
+        let mut dead = Vec::new();
+
+        for (id, plugin) in running.iter_mut() {
+            match plugin.child.try_wait() {
+                Ok(Some(_)) => dead.push(id.clone()),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(plugin = %id, error = %error, "try_wait failed");
+                }
+            }
+        }
+
+        for id in &dead {
+            running.remove(id);
+        }
+
+        dead
+    }
+
+    pub async fn should_restart(&self, id: &str) -> bool {
+        if self.stopped.lock().await.contains(id) {
+            return false;
+        }
+
+        self.load_manifests()
+            .iter()
+            .any(|manifest| manifest.id == id && manifest.enabled && manifest.auto_start)
+    }
+
+    /// 指数退避；连续崩溃超过 6 次返回 None（停止重启）。
+    pub async fn next_restart_delay(&self, id: &str) -> Option<Duration> {
+        let mut stats = self.restart_stats.lock().await;
+        let entry = stats.entry(id.to_string()).or_insert_with(|| (0, SystemTime::now()));
+
+        if entry.1.elapsed().unwrap_or_default() > Duration::from_secs(300) {
+            *entry = (0, SystemTime::now());
+        }
+        entry.0 += 1;
+
+        if entry.0 > 6 {
+            return None;
+        }
+
+        let seconds = (1u64 << entry.0.min(5)).min(30);
+        Some(Duration::from_secs(seconds))
+    }
+
+    pub async fn reset_restart_stats(&self, id: &str) {
+        self.restart_stats.lock().await.remove(id);
     }
 
     pub async fn stop_all(&self) {

@@ -122,15 +122,36 @@ pub async fn save_raw(request: Request) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "ok": true, "restart_required": true })))
 }
 
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 pub async fn restart() -> laravel::Result<Json<Value>> {
     let exe = std::env::current_exe()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let _ = std::process::Command::new(exe).args(args).spawn();
+    if let Ok(command) = std::env::var("HYPER_RESTART_CMD")
+        && !command.trim().is_empty()
+    {
+        let _ = std::process::Command::new("sh").arg("-c").arg(command).spawn();
         std::process::exit(0);
-    });
+    }
 
-    Ok(Json(json!({ "ok": true })))
+    // 让 shell 等旧进程退出后再 exec，避免端口仍然被占用。
+    let mut script = String::from("sleep 2; exec ");
+    script.push_str(&shell_quote(&exe.display().to_string()));
+    for argument in &args {
+        script.push(' ');
+        script.push_str(&shell_quote(argument));
+    }
+
+    let _ = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+
+    std::process::exit(0);
 }

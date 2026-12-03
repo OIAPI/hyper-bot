@@ -643,3 +643,43 @@ pub async fn run() {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+
+    fn test_config() -> Config {
+        Config {
+            app_id: "10000".to_string(),
+            secret: String::new(),
+            mode: "ws".to_string(),
+            webhook_port: 0,
+            intents: 1,
+            api_base: "https://api.bot.qq.com".to_string(),
+        }
+    }
+
+    #[test]
+    fn maps_group_message() {
+        let data = json!({
+            "group_openid": "g1",
+            "author": {"member_openid": "u1", "username": "小明"},
+            "content": "hello"
+        });
+        let satori = map_event(&test_config(), "GROUP_AT_MESSAGE_CREATE", &data, "m1").unwrap();
+        assert_eq!(satori["channel"]["id"], "group:g1");
+        assert_eq!(satori["user"]["id"], "u1");
+        assert!(satori["message"]["content"].as_str().unwrap().contains("hello"));
+    }
+
+    #[test]
+    fn maps_c2c_message() {
+        let data = json!({
+            "author": {"user_openid": "u2", "username": "小红"},
+            "content": "hi"
+        });
+        let satori = map_event(&test_config(), "C2C_MESSAGE_CREATE", &data, "m2").unwrap();
+        assert_eq!(satori["channel"]["id"], "private:u2");
+        assert_eq!(satori["channel"]["type"], 1);
+    }
+}

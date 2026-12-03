@@ -181,6 +181,55 @@ impl BotRuntime {
             });
         }
 
+        // 插件崩溃自动重启：指数退避，60 秒稳定后重置计数。
+        let supervisor_plugins = self.plugins.clone();
+        let supervisor_log = self.log.clone();
+        let _ = laravel::task::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+                for id in supervisor_plugins.reap_dead().await {
+                    if !supervisor_plugins.should_restart(&id).await {
+                        continue;
+                    }
+
+                    match supervisor_plugins.next_restart_delay(&id).await {
+                        Some(delay) => {
+                            supervisor_log
+                                .warn(
+                                    "plugin",
+                                    &format!("插件 {id} 异常退出，{} 秒后自动重启", delay.as_secs()),
+                                )
+                                .await;
+                            tokio::time::sleep(delay).await;
+
+                            match supervisor_plugins.start(&id).await {
+                                Ok(()) => {
+                                    supervisor_log.info("plugin", &format!("插件 {id} 已自动重启")).await;
+                                    let reset_plugins = supervisor_plugins.clone();
+                                    let reset_id = id.clone();
+                                    let _ = laravel::task::spawn(async move {
+                                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                                        reset_plugins.reset_restart_stats(&reset_id).await;
+                                    });
+                                }
+                                Err(error) => {
+                                    supervisor_log
+                                        .error("plugin", &format!("插件 {id} 自动重启失败：{error}"))
+                                        .await;
+                                }
+                            }
+                        }
+                        None => {
+                            supervisor_log
+                                .error("plugin", &format!("插件 {id} 连续崩溃，已停止自动重启"))
+                                .await;
+                        }
+                    }
+                }
+            }
+        });
+
         self.log.info("runtime", "bot runtime started").await;
 
         Ok(())

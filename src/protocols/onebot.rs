@@ -353,3 +353,32 @@ pub async fn run() {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_group_message() {
+        let event = json!({
+            "post_type": "message",
+            "self_id": 10000,
+            "group_id": 123,
+            "user_id": 9,
+            "message_id": 7,
+            "raw_message": "hi",
+            "sender": {"card": "小明"}
+        });
+        let satori = satori_event(&event).unwrap();
+        assert_eq!(satori["channel"]["id"], "group:123");
+        assert_eq!(satori["user"]["name"], "小明");
+    }
+
+    #[test]
+    fn builds_at_and_image_segments() {
+        let segments = to_segments(r#"<message><at id="1"/> hi <img src="https://x/y.png"/></message>"#);
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0]["type"], "at");
+        assert_eq!(segments[2]["type"], "image");
+    }
+}

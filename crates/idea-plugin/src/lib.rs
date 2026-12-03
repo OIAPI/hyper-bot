@@ -8,13 +8,14 @@
 //! - 发图 <url>
 //! - 转 大/中/小（目前只回原图）
 //! - Linux搜索 / Linux[上|下]一页 / Linux选择 N / Linux列表
+//! - 开始填充 / 填充（猜单词）
 //!
-//! 未迁移：grey tip、撤回测试、测试回调、开始填充/填充、Yargs。
+//! 未迁移：grey tip、撤回测试、测试回调、Yargs。
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyper_plugin_sdk::{Hyper, Session, Storage, export_plugin};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 #[derive(Clone, Deserialize)]
@@ -208,7 +209,7 @@ fn handle(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session) 
         }
         "运行时间" => Some(action(uptime_text())),
         "土豆" => Some(action(status_text())),
-        "开始填充" | "填充" => Some(action("填充功能尚未迁移")),
+
         "转 大" | "转 中" | "转 小" | "转大" | "转中" | "转小" => {
             match session
                 .elements
@@ -295,9 +296,101 @@ fn handle(hyper: &Hyper, config: &Config, storage: &Storage, session: &Session) 
     }
 }
 
+const WORDS: &[(&str, &str)] = &[
+    ("apple", "苹果"),
+    ("bread", "面包"),
+    ("cloud", "云"),
+    ("dream", "梦想"),
+    ("earth", "地球"),
+    ("flame", "火焰"),
+    ("green", "绿色"),
+    ("heart", "心"),
+    ("light", "光"),
+    ("music", "音乐"),
+    ("night", "夜晚"),
+    ("ocean", "海洋"),
+    ("paper", "纸"),
+    ("quiet", "安静"),
+    ("river", "河流"),
+    ("smile", "微笑"),
+    ("stone", "石头"),
+    ("tiger", "老虎"),
+    ("water", "水"),
+    ("world", "世界"),
+];
+
+#[derive(Serialize, Deserialize)]
+struct FillState {
+    word: String,
+    translation: String,
+    guesses: Vec<String>,
+}
+
+fn fill_key(session: &Session) -> String {
+    format!("fill.{}.{}", session.channel_id, session.user_id)
+}
+
+fn fill_start(storage: &Storage, session: &Session) -> String {
+    let index = (now() as usize) % WORDS.len();
+    let (word, translation) = WORDS[index];
+    let state = FillState {
+        word: word.to_string(),
+        translation: translation.to_string(),
+        guesses: Vec::new(),
+    };
+    let _ = storage.set(&fill_key(session), &serde_json::to_string(&state).unwrap_or_default());
+
+    format!("开始填充！单词长度 {}，发送「填充 + 单词」来猜。", word.len())
+}
+
+fn fill_guess(storage: &Storage, session: &Session, arguments: &str) -> String {
+    let key = fill_key(session);
+    let Some(text) = storage.get(&key) else {
+        return "还没有开始，发送「开始填充」。".to_string();
+    };
+    let Ok(mut state) = serde_json::from_str::<FillState>(&text) else {
+        return "状态损坏，请重新发送「开始填充」。".to_string();
+    };
+
+    let guess = arguments.trim().to_ascii_lowercase();
+    if guess.is_empty() {
+        return "用法：填充 + 单词".to_string();
+    }
+    if !guess.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        return "只能猜英文字母".to_string();
+    }
+    if guess.len() != state.word.len() {
+        return format!("长度不对，应该是 {} 个字母", state.word.len());
+    }
+
+    if guess == state.word {
+        let _ = storage.del(&key);
+        return format!("恭喜！答案是 {}（{}）", state.word, state.translation);
+    }
+
+    state.guesses.push(guess);
+    if state.guesses.len() >= state.word.len() {
+        let _ = storage.del(&key);
+        return format!("次数用完了，正确答案是 {}（{}）", state.word, state.translation);
+    }
+
+    let hint = if state.guesses.len() >= 2 {
+        format!(
+            "\n提示：以 {} 开头，释义：{}",
+            state.word.chars().next().unwrap_or('?'),
+            state.translation
+        )
+    } else {
+        String::new()
+    };
+    let _ = storage.set(&key, &serde_json::to_string(&state).unwrap_or_default());
+
+    format!("不对，继续猜（已猜 {} 次）{hint}", state.guesses.len())
+}
+
 fn apply(hyper: &mut Hyper) {
     hyper.help(
-        "Idea 杂项（idea）\n触发词：\n  开启报时 / 关闭报时（管理员）\n  运行时间 / 土豆\n  性别鉴定 <名字>\n  发图 <url>\n  转 大/中/小\n  Linux搜索 <命令>、Linux上一页、Linux下一页、Linux选择 <序号>、Linux列表",
+        "Idea 杂项（idea）\n触发词：\n  开启报时 / 关闭报时（管理员）\n  运行时间 / 土豆\n  性别鉴定 <名字>\n  发图 <url>\n  转 大/中/小\n  Linux搜索 <命令>、Linux上一页、Linux下一页、Linux选择 <序号>、Linux列表\n  开始填充 / 填充 <单词>",
     );
 
     hyper.config_schema(json!({
@@ -340,6 +433,20 @@ fn apply(hyper: &mut Hyper) {
     let command_hyper = hyper_handle.clone();
     hyper.command("开启报时", "每 30 分钟报时", move |session| {
         handle(&command_hyper, &command_config, &command_storage, session)
+    });
+
+    let fill_storage_start = storage.clone();
+    hyper.command("开始填充", "开始猜单词", move |session| {
+        Some(action(fill_start(&fill_storage_start, session)))
+    });
+
+    let fill_storage_guess = storage.clone();
+    hyper.command("填充", "猜单词", move |session| {
+        Some(action(fill_guess(
+            &fill_storage_guess,
+            session,
+            session.stripped_content(),
+        )))
     });
     // 其余以普通消息钩子处理
     let hook_hyper = hyper_handle.clone();

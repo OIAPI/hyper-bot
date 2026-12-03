@@ -15,7 +15,13 @@ Hyper Bot 把协议也做成了插件，默认全部关闭，选一个启用即�
 2. cargo run -- plugin:enable satori；
 3. 编辑 data/plugins/<id>/plugin.toml，把 enabled 改成 true。
 
-同一时间建议只启用一个协议插件；回复会发给当前运行的协议插件。
+同一时间建议只启用一个协议插件；回复会优先发回事件来源的协议端。
+
+协议配置可以直接在 WebUI 插件页编辑：
+
+- 有 schema 的显示表单；
+- 没有 schema 的用“原始 JSON 配置”编辑；
+- 保存后自动重载该协议插件。
 
 ## Satori
 

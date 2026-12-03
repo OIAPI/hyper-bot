@@ -340,6 +340,16 @@ async fn session(
 }
 
 pub async fn run() {
+    println!(
+        "{}",
+        json!({"config_schema": {"type": "object", "properties": {
+            "ws_url": {"type": "string", "default": "ws://127.0.0.1:3001", "description": "正向 WebSocket 地址"},
+            "http_url": {"type": "string", "default": "http://127.0.0.1:3000", "description": "HTTP API 地址"},
+            "token": {"type": "string", "default": "", "description": "OneBot token"}
+        }}})
+    );
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
     let config = config();
     let ws_url = setting(&config, "ws_url", "ONEBOT_WS_URL", "ws://127.0.0.1:3001");
     let http_url = setting(&config, "http_url", "ONEBOT_HTTP_URL", "http://127.0.0.1:3000");

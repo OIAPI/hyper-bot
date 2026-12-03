@@ -295,6 +295,16 @@ async fn session(
 }
 
 pub async fn run() {
+    println!(
+        "{}",
+        json!({"config_schema": {"type": "object", "properties": {
+            "ws_url": {"type": "string", "default": "ws://127.0.0.1:3010", "description": "Milky WebSocket 地址"},
+            "http_url": {"type": "string", "default": "http://127.0.0.1:3010", "description": "Milky HTTP API 地址"},
+            "token": {"type": "string", "default": "", "description": "Milky access_token"}
+        }}})
+    );
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
     let config = config();
     let ws_url = setting(&config, "ws_url", "MILKY_WS_URL", "ws://127.0.0.1:3010");
     let http_url = setting(&config, "http_url", "MILKY_HTTP_URL", "http://127.0.0.1:3010");

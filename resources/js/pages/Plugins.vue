@@ -29,6 +29,7 @@ const rows = ref<Plugin[]>(props.plugins);
 const editingId = ref('');
 const schema = ref<Schema | null>(null);
 const config = ref<Record<string, unknown>>({});
+const configText = ref('');
 const helpText = ref('');
 const notice = ref('');
 
@@ -64,12 +65,38 @@ async function openConfig(plugin: Plugin): Promise<void> {
     const data = (await response.json()) as { schema: Schema | null; config: Record<string, unknown> };
     schema.value = data.schema;
     config.value = { ...(data.config ?? {}) };
+    configText.value = JSON.stringify(config.value, null, 2);
 
     const properties = data.schema?.properties ?? {};
     for (const [key, field] of Object.entries(properties)) {
         if (config.value[key] === undefined && field.default !== undefined) {
             config.value[key] = field.default;
         }
+    }
+}
+
+async function saveJsonConfig(): Promise<void> {
+    if (!editingId.value) return;
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(configText.value || '{}');
+    } catch (error) {
+        notice.value = 'JSON 格式错误：' + String(error);
+        return;
+    }
+
+    const response = await fetch(`/api/plugins/${encodeURIComponent(editingId.value)}/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(parsed),
+    });
+
+    if (response.ok) {
+        notice.value = 'JSON 配置已保存，插件已重载';
+        await refresh();
+    } else {
+        notice.value = '保存失败';
     }
 }
 
@@ -150,6 +177,20 @@ async function saveConfig(): Promise<void> {
             </div>
 
             <pre v-if="helpText" class="mt-4 whitespace-pre-wrap rounded-lg bg-zinc-50 p-4 text-xs leading-5 text-zinc-700">{{ helpText }}</pre>
+
+            <div class="mt-4">
+                <p class="text-sm font-medium text-zinc-800">原始 JSON 配置</p>
+                <p class="text-xs text-zinc-500">没有 schema 的插件（协议插件）在这里编辑；保存后自动重载。</p>
+                <textarea
+                    v-model="configText"
+                    rows="10"
+                    class="mt-2 w-full rounded border border-zinc-300 p-3 font-mono text-xs"
+                    spellcheck="false"
+                ></textarea>
+                <button class="mt-2 rounded border border-zinc-300 px-4 py-2 text-sm" @click="saveJsonConfig">
+                    保存 JSON
+                </button>
+            </div>
 
             <div v-if="schema?.properties && Object.keys(schema.properties).length" class="mt-4 grid gap-4">
                 <label v-for="(field, key) in schema.properties" :key="key" class="grid gap-1">

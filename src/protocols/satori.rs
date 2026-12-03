@@ -12,6 +12,16 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 pub async fn run() {
+    println!(
+        "{}",
+        json!({"config_schema": {"type": "object", "properties": {
+            "endpoint": {"type": "string", "default": "", "description": "Satori endpoint"},
+            "token": {"type": "string", "default": "", "description": "Satori token"},
+            "platform": {"type": "string", "default": "qq", "description": "平台标识"}
+        }}})
+    );
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
     let plugin_config: serde_json::Value = std::env::var("HYPER_PLUGIN_CONFIG")
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())

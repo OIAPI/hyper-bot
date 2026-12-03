@@ -619,6 +619,19 @@ mod tests {
 }
 
 pub async fn run() {
+    println!(
+        "{}",
+        json!({"config_schema": {"type": "object", "properties": {
+            "app_id": {"type": "string", "default": "", "description": "QQ 开放平台 AppID"},
+            "secret": {"type": "string", "default": "", "description": "QQ 开放平台 AppSecret"},
+            "mode": {"type": "string", "default": "ws", "description": "ws 或 webhook"},
+            "webhook_port": {"type": "integer", "default": 8080, "description": "Webhook 监听端口"},
+            "intents": {"type": "integer", "default": 33554432, "description": "事件订阅 intents"},
+            "api_base": {"type": "string", "default": "https://api.bot.qq.com", "description": "API 地址"}
+        }}})
+    );
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
     let config = load_config();
     if config.app_id.is_empty() || config.secret.is_empty() {
         eprintln!("qqbot: app_id/secret 未配置，插件等待配置");

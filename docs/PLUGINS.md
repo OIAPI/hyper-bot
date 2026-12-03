@@ -160,7 +160,7 @@ struct Config { token: String }
 let config: Config = hyper.config().unwrap_or(Config { token: String::new() });
 ~~~
 
-WebUI 的「配置」按钮会根据 schema 自动生成表单，保存到
+WebUI 的「配置」按钮会根据 schema 自动生成表单；也可以直接编辑原始 JSON。保存到
 data/plugins/<id>/config.json。
 
 ## 存储 / HTTP / 定时器

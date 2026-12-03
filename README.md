@@ -85,6 +85,7 @@ cargo run -- plugin:enable satori   # 启用协议/插件
 cargo run -- plugin:disable onebot  # 停用
 cargo run -- plugin:reload reply    # 只重启该插件
 cargo run -- plugin:new my-plugin   # 生成原生插件模板
+cargo run -- auth:set               # 交互式设置 WebUI 登录密钥
 cargo run -- logs:tail --lines 200  # 查看日志
 cargo run -- event:emit "hello 小明" # 本地模拟一条消息
 cargo run -- bot:run                # 前台运行机器人

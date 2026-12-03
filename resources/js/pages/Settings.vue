@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 
 interface Field {
     key: string;
@@ -14,7 +14,17 @@ const values = ref<Record<string, string>>(
     Object.fromEntries(props.fields.map((field) => [field.key, field.value])),
 );
 const notice = ref('');
+const rawContent = ref('');
+const rawNotice = ref('');
 const restartRequired = ref<string[]>([]);
+
+onMounted(async () => {
+    const response = await fetch('/api/settings/raw');
+    if (response.ok) {
+        const data = (await response.json()) as { content: string };
+        rawContent.value = data.content;
+    }
+});
 
 function isSecret(key: string): boolean {
     return key.includes('TOKEN') || key.includes('PASSWORD') || key.includes('SECRET');
@@ -31,6 +41,19 @@ async function save(): Promise<void> {
     notice.value = data.ok
         ? '已保存。主人 ID 已热更新；其余带 * 的项需要重启后生效。'
         : '保存失败';
+}
+
+async function saveRaw(): Promise<void> {
+    const response = await fetch('/api/settings/raw', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: rawContent.value }),
+    });
+    if (response.ok) {
+        rawNotice.value = '已写入 .env，重启后生效。';
+    } else {
+        rawNotice.value = '保存失败';
+    }
 }
 
 async function restart(): Promise<void> {
@@ -76,6 +99,21 @@ async function restart(): Promise<void> {
                 <button class="rounded bg-zinc-900 px-4 py-2 text-sm text-white" @click="save">保存</button>
                 <button class="rounded border border-zinc-300 px-4 py-2 text-sm" @click="restart">重启服务</button>
             </div>
+        </section>
+
+        <section class="mt-6 rounded-xl border border-zinc-200 p-6">
+            <h2 class="text-lg font-semibold text-zinc-900">高级：直接编辑 .env</h2>
+            <p class="mt-1 text-xs text-zinc-500">
+                包含 APP_KEY、数据库、缓存等所有配置；保存后需要重启。留空不会覆盖。
+            </p>
+            <p v-if="rawNotice" class="mt-2 text-sm text-emerald-700">{{ rawNotice }}</p>
+            <textarea
+                v-model="rawContent"
+                rows="18"
+                class="mt-3 w-full rounded border border-zinc-300 p-3 font-mono text-xs"
+                spellcheck="false"
+            ></textarea>
+            <button class="mt-3 rounded border border-zinc-300 px-4 py-2 text-sm" @click="saveRaw">保存 .env</button>
         </section>
     </main>
 </template>

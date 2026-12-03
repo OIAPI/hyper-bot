@@ -20,9 +20,15 @@ const FIELDS: &[(&str, &str, bool)] = &[
     ("HYPER_ADMIN_USER", "WebUI 用户名（Basic）", true),
     ("HYPER_ADMIN_PASSWORD", "WebUI 密码（Basic）", true),
     ("HYPER_ADMIN_TOKEN", "WebUI Bearer Token", true),
+    ("HYPER_LOG_MAX_BYTES", "日志单文件上限（字节）", true),
+    ("HYPER_LOG_MAX_FILES", "日志保留文件数", true),
+    ("HYPER_MAX_PLUGINS", "插件数量上限", true),
+    ("HYPER_PLUGIN_MEMORY_MB", "单插件内存上限（MB）", true),
+    ("HYPER_PLUGIN_TOTAL_MEMORY_MB", "插件内存合计上限（MB）", true),
+    ("HYPER_GITHUB_TOKEN", "GitHub Token（更新检查）", true),
 ];
 
-fn read_env() -> BTreeMap<String, String> {
+pub fn read_env() -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     let Ok(text) = std::fs::read_to_string(".env") else {
         return values;
@@ -54,7 +60,7 @@ fn quote(value: &str) -> String {
     }
 }
 
-fn write_env(updates: &BTreeMap<String, String>) -> std::io::Result<()> {
+pub fn write_env(updates: &BTreeMap<String, String>) -> std::io::Result<()> {
     let path = std::path::Path::new(".env");
     let mut text = std::fs::read_to_string(path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
@@ -138,6 +144,30 @@ pub async fn update(runtime: Inject<BotRuntime>, request: Request) -> laravel::R
         "ok": true,
         "restart_required": restart_required,
     })))
+}
+
+/// 设置单个 .env 变量（供 CLI / 首次启动使用）。
+pub fn set_env_value(key: &str, value: &str) -> std::io::Result<()> {
+    let mut updates = BTreeMap::new();
+    updates.insert(key.to_string(), value.to_string());
+    write_env(&updates)
+}
+
+pub async fn raw() -> Json<Value> {
+    let content = std::fs::read_to_string(".env").unwrap_or_default();
+    Json(json!({ "content": content }))
+}
+
+pub async fn save_raw(request: Request) -> laravel::Result<Json<Value>> {
+    let value: Value = request.json()?;
+    let content = value.get("content").and_then(|content| content.as_str()).unwrap_or("");
+
+    if content.is_empty() {
+        return Ok(Json(json!({ "ok": false, "message": "内容为空" })));
+    }
+
+    std::fs::write(".env", content)?;
+    Ok(Json(json!({ "ok": true, "restart_required": true })))
 }
 
 pub async fn restart() -> laravel::Result<Json<Value>> {

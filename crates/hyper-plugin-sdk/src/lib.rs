@@ -369,8 +369,8 @@ where
     }
 
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, bytes.len());
-        *(out as *mut u8).add(bytes.len()) = 0;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        *out.add(bytes.len()) = 0;
     }
 
     bytes.len()
@@ -384,8 +384,9 @@ macro_rules! export_plugin {
             $crate::ABI_VERSION
         }
 
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         #[unsafe(no_mangle)]
-        pub extern "C" fn hyper_plugin_init(host: *const $crate::HostApi) -> *mut core::ffi::c_void {
+        pub unsafe extern "C" fn hyper_plugin_init(host: *const $crate::HostApi) -> *mut core::ffi::c_void {
             let api = unsafe { *host };
             if api.abi_version != $crate::ABI_VERSION {
                 return core::ptr::null_mut();
@@ -395,7 +396,8 @@ macro_rules! export_plugin {
             core::ptr::null_mut()
         }
 
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         #[unsafe(no_mangle)]
-        pub extern "C" fn hyper_plugin_shutdown(_ctx: *mut core::ffi::c_void) {}
+        pub unsafe extern "C" fn hyper_plugin_shutdown(_ctx: *mut core::ffi::c_void) {}
     };
 }

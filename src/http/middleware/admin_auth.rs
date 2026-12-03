@@ -39,8 +39,9 @@ pub async fn admin_auth(request: Request, next: Next) -> Response {
             .and_then(|encoded| base64::engine::general_purpose::STANDARD.decode(encoded).ok())
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|text| {
-                text.split_once(':')
-                    .map(|(given_user, given_password)| given_user == user && given_password == password)
+                text.split_once(':').map(|(given_user, given_password)| {
+                    given_password == password && (user.is_empty() || given_user == user)
+                })
             })
             .unwrap_or(false);
 

@@ -114,6 +114,35 @@ pub async fn plugin_reload(
     Ok(())
 }
 
+/// Set the WebUI/API login secret (interactive).
+#[command("auth:set")]
+pub async fn auth_set(password: Option<String>, token: Option<String>, console: &mut Console) -> laravel::Result<()> {
+    let password = match password {
+        Some(password) => password,
+        None if token.is_none() => console.password("设置后台登录密钥（回车跳过）").await?,
+        None => String::new(),
+    };
+
+    if !password.is_empty() {
+        crate::http::handlers::settings::set_env_value("HYPER_ADMIN_PASSWORD", &password)?;
+        console.success("已设置后台登录密钥（HYPER_ADMIN_PASSWORD）");
+    }
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        crate::http::handlers::settings::set_env_value("HYPER_ADMIN_TOKEN", &token)?;
+        console.success("已设置 Bearer Token（HYPER_ADMIN_TOKEN）");
+    }
+    if password.is_empty()
+        && !std::env::var("HYPER_ADMIN_TOKEN")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false)
+    {
+        console.line("未设置密钥：WebUI/API 不校验（仅适合本机自用）。");
+    }
+    console.line("修改 .env 后需要重启进程生效。");
+
+    Ok(())
+}
+
 /// Create a native plugin scaffold under crates/.
 #[command("plugin:new")]
 pub async fn plugin_new(id: String, console: &mut Console) -> laravel::Result<()> {

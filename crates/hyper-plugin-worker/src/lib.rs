@@ -38,9 +38,9 @@ pub fn run_path(plugin_path: &str) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("plugin ABI mismatch: got {}, expected {ABI_VERSION}", abi()).into());
         }
 
-        let init: libloading::Symbol<extern "C" fn(*const HostApi) -> *mut c_void> =
+        let init: libloading::Symbol<unsafe extern "C" fn(*const HostApi) -> *mut c_void> =
             library.get(b"hyper_plugin_init")?;
-        let shutdown: libloading::Symbol<extern "C" fn(*mut c_void)> = library.get(b"hyper_plugin_shutdown")?;
+        let shutdown: libloading::Symbol<unsafe extern "C" fn(*mut c_void)> = library.get(b"hyper_plugin_shutdown")?;
 
         let mut registry = Registry::default();
         let host = HostApi {

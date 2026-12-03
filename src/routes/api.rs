@@ -15,6 +15,8 @@ pub fn routes(route: &mut Router) {
 
     route.get("/settings", settings::index);
     route.put("/settings", settings::update);
+    route.get("/settings/raw", settings::raw);
+    route.put("/settings/raw", settings::save_raw);
     route.post("/restart", settings::restart);
     route.put("/plugins/{id}/config", api_plugins::save_config);
 

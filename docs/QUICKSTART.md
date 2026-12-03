@@ -86,7 +86,15 @@ cargo run -- plugin:enable satori
 
 ## 给 WebUI 加密码
 
-在 .env 里填：
+第一次交互式启动如果没有密钥，程序会提示你设置；也可以随时运行：
+
+~~~bash
+cargo run -- auth:set
+~~~
+
+然后按提示输入密钥（回车跳过）。
+
+也可以直接在 .env 或 WebUI 设置页填写：
 
 ~~~bash
 HYPER_ADMIN_USER=admin

@@ -1,0 +1,2 @@
+你好示例（hello）
+用法：发送 hello 小明；发送 ping 得到 pong；发送 count 计数。

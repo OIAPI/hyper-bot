@@ -368,6 +368,9 @@ where
         return bytes.len() + 1;
     }
 
+    // c_char 在 x86_64 上是 i8、aarch64 上是 u8，显式转成 u8 保证可移植。
+    let out = out.cast::<u8>();
+
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
         *out.add(bytes.len()) = 0;

@@ -132,3 +132,23 @@ hyper.jsonl.3  64 KB
 - data/、.env 不会被覆盖；
 - --restart 会在替换后 detached 重启；
 - --from <dir> 可用本地目录测试更新。
+
+## 长时间浸泡
+
+仓库自带 mock OneBot + 采集脚本：
+
+~~~bash
+# 默认 72 小时、10 个插件
+bash scripts/soak.sh
+
+# 快速冒烟：60 秒、3 个插件
+SOAK_SECONDS=60 bash scripts/soak.sh 1 3
+~~~
+
+输出：
+
+- RSS / 进程数 / 日志字节数 CSV；
+- bot、mock 日志路径；
+- 结束后自动清理。
+
+脚本会把二进制和 .so 复制到 /tmp，兼容 /sdcard noexec。

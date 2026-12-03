@@ -45,6 +45,28 @@ pub async fn plugin_list(plugins: Inject<PluginHost>, console: &mut Console) -> 
     Ok(())
 }
 
+/// Show plugin data/ disk usage.
+#[command("plugin:data")]
+pub async fn plugin_data(plugins: Inject<PluginHost>, console: &mut Console) -> laravel::Result<()> {
+    let limit: u64 = std::env::var("HYPER_PLUGIN_DATA_MB")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
+
+    let usage = plugins.data_usage();
+    if usage.is_empty() {
+        console.info("没有插件 data/ 目录");
+        return Ok(());
+    }
+
+    for (id, bytes) in usage {
+        console.line(format!("{id}	{} MB", bytes / 1024 / 1024));
+    }
+    console.line(format!("上限：{limit} MB/插件（HYPER_PLUGIN_DATA_MB）"));
+
+    Ok(())
+}
+
 /// Install a plugin from a git URL, a local directory, or a zip archive.
 #[command("plugin:install")]
 pub async fn plugin_install(

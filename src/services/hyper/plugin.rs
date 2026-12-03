@@ -912,6 +912,62 @@ impl PluginHost {
         }
     }
 
+    /// 各插件 data/ 目录的磁盘占用（字节）。
+    pub fn data_usage(&self) -> Vec<(String, u64)> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+
+        let mut usage = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let data = path.join("data");
+            if !data.is_dir() {
+                continue;
+            }
+            let id = entry.file_name().to_string_lossy().to_string();
+            usage.push((id, dir_size(&data, 0)));
+        }
+        usage.sort_by(|a, b| b.1.cmp(&a.1));
+        usage
+    }
+
+    /// 超过 HYPER_PLUGIN_DATA_MB 的插件，返回需要停止的 id。
+    pub async fn enforce_data_limits(&self) -> Vec<(String, u64)> {
+        let limit_mb = std::env::var("HYPER_PLUGIN_DATA_MB")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value >= 1)
+            .unwrap_or(100);
+        let limit = limit_mb * 1024 * 1024;
+
+        let mut over = Vec::new();
+        for (id, bytes) in self.data_usage() {
+            if bytes > limit {
+                self.log
+                    .warn(
+                        "plugin",
+                        &format!(
+                            "插件 {id} data 占用 {} MB，超过 {} MB 上限",
+                            bytes / 1024 / 1024,
+                            limit_mb
+                        ),
+                    )
+                    .await;
+                over.push((id, bytes));
+            }
+        }
+
+        for (id, _) in &over {
+            let _ = self.stop(id).await;
+        }
+
+        over
+    }
+
     /// 回收已经退出的子进程，返回崩溃的插件 id。
     pub async fn reap_dead(&self) -> Vec<String> {
         let mut running = self.running.lock().await;
@@ -972,4 +1028,31 @@ impl PluginHost {
             let _ = self.stop(id).await;
         }
     }
+}
+
+fn dir_size(path: &std::path::Path, depth: usize) -> u64 {
+    if depth > 8 {
+        return 0;
+    }
+
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            total += dir_size(&entry.path(), depth + 1);
+        } else if let Ok(metadata) = entry.metadata() {
+            total += metadata.len();
+        }
+    }
+
+    total
 }

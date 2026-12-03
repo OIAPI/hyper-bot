@@ -26,6 +26,7 @@ const FIELDS: &[(&str, &str, bool)] = &[
     ("HYPER_MAX_PLUGINS", "插件数量上限", false),
     ("HYPER_PLUGIN_MEMORY_MB", "单插件内存上限（MB）", false),
     ("HYPER_PLUGIN_TOTAL_MEMORY_MB", "插件内存合计上限（MB）", false),
+    ("HYPER_PLUGIN_DATA_MB", "单插件 data 磁盘上限（MB）", false),
     ("HYPER_GITHUB_TOKEN", "GitHub Token（更新检查）", true),
 ];
 

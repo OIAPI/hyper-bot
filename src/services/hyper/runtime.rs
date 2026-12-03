@@ -191,6 +191,15 @@ impl BotRuntime {
             });
         }
 
+        // 每 30 秒检查插件 data/ 磁盘配额。
+        let quota_plugins = self.plugins.clone();
+        let _ = laravel::task::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                quota_plugins.enforce_data_limits().await;
+            }
+        });
+
         // 插件崩溃自动重启：指数退避，60 秒稳定后重置计数。
         let supervisor_plugins = self.plugins.clone();
         let supervisor_log = self.log.clone();

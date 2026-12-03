@@ -40,6 +40,7 @@ release 实测：hello/help 约 325 KB，带 HTTP 的插件约 1.5 MB，8 个内
 | HYPER_MAX_PLUGINS | 32 | 同时运行插件数量上限 |
 | HYPER_PLUGIN_MEMORY_MB | 256 | 单插件 RSS 上限，超限停止 |
 | HYPER_PLUGIN_TOTAL_MEMORY_MB | 1024 | 所有插件 RSS 合计上限 |
+| HYPER_PLUGIN_DATA_MB | 100 | 单插件 data/ 磁盘上限 |
 
 主程序每 30 秒读取 /proc/<pid>/status 的 VmRSS：
 
